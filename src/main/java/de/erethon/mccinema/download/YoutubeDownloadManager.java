@@ -126,6 +126,73 @@ public class YoutubeDownloadManager {
         }
     }
 
+    /** Read container metadata without decoding frames or extracting subtitle assets. */
+    public MediaDetails probeMedia(File media) throws Exception {
+        ensureFfmpegDetected();
+        String probe = ffmpegProvider.ffprobeExecutable();
+        if (probe == null) return null;
+        List<String> command = new ArrayList<>(List.of(probe, "-v", "error"));
+        if (media.getName().endsWith(".ffconcat")) command.addAll(List.of("-safe", "0"));
+        command.addAll(List.of("-show_entries",
+            "format=duration,bit_rate:stream=index,codec_type,codec_name,width,height,avg_frame_rate,display_aspect_ratio:stream_tags=language",
+            "-of", "json", media.getAbsolutePath()));
+        ExternalProcess.Result listing = ExternalProcess.run(command, Duration.ofSeconds(20),
+            ffmpegProvider.environment());
+        if (!listing.successful()) return null;
+        JSONObject root = JSON.parseObject(listing.output());
+        if (root == null) return null;
+        JSONObject format = root.getJSONObject("format");
+        long durationMs = format == null ? 0 : Math.round(number(format.getString("duration")) * 1000);
+        long bitRate = format == null ? 0 : Math.round(number(format.getString("bit_rate")));
+        int width = 0, height = 0;
+        double frameRate = 0;
+        String aspect = null, videoCodec = null, audioCodec = null;
+        Set<String> subtitles = new LinkedHashSet<>();
+        var streams = root.getJSONArray("streams");
+        if (streams != null) for (int i = 0; i < streams.size(); i++) {
+            JSONObject stream = streams.getJSONObject(i);
+            if (stream == null) continue;
+            String type = stream.getString("codec_type");
+            if ("video".equals(type) && videoCodec == null) {
+                width = stream.getIntValue("width");
+                height = stream.getIntValue("height");
+                frameRate = rate(stream.getString("avg_frame_rate"));
+                aspect = stream.getString("display_aspect_ratio");
+                videoCodec = stream.getString("codec_name");
+            } else if ("audio".equals(type) && audioCodec == null) {
+                audioCodec = stream.getString("codec_name");
+            } else if ("subtitle".equals(type)) {
+                JSONObject tags = stream.getJSONObject("tags");
+                String language = tags == null ? null : tags.getString("language");
+                subtitles.add(language == null || language.isBlank() || language.equals("und")
+                    ? "track " + stream.getIntValue("index") : language.toLowerCase(Locale.ROOT));
+            }
+        }
+        return new MediaDetails(width, height, durationMs, frameRate, aspect,
+            videoCodec, audioCodec, List.copyOf(subtitles), bitRate);
+    }
+
+    private static double rate(String value) {
+        if (value == null) return 0;
+        int slash = value.indexOf('/');
+        if (slash < 0) return number(value);
+        double denominator = number(value.substring(slash + 1));
+        return denominator > 0 ? number(value.substring(0, slash)) / denominator : 0;
+    }
+
+    private static double number(String value) {
+        try {
+            double parsed = Double.parseDouble(value);
+            return Double.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
+    }
+
+    public record MediaDetails(int width, int height, long durationMs, double frameRate,
+                               String aspect, String videoCodec, String audioCodec,
+                               List<String> embeddedSubtitles, long bitRate) {}
+
     /** Read and cache every convertible embedded text subtitle stream in one media scan. */
     public Map<String, File> extractTextSubtitles(File media, File directory, String cacheKey) throws Exception {
         ensureFfmpegDetected();
