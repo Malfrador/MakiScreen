@@ -36,6 +36,7 @@ public final class FilmFrameProcessor {
     private volatile boolean highPrecision;
     private volatile int flatRange = 8;
     private volatile int flatColorStep = 4;
+    private volatile double nativeZoom;
     private volatile double measuredBytesPerSecond;
     private long bandwidthWindowStart;
     private long bandwidthWindowBytes;
@@ -97,6 +98,10 @@ public final class FilmFrameProcessor {
         flatColorStep = Math.max(1, Math.min(8, colorStep));
     }
 
+    public void setNativeZoom(double zoom) {
+        nativeZoom = zoom > 0 && Double.isFinite(zoom) ? zoom : 0;
+    }
+
     public int getFlatRange() {
         return flatRange;
     }
@@ -123,10 +128,14 @@ public final class FilmFrameProcessor {
         if (fitted == null || fitted.getWidth() != width || fitted.getHeight() != height) {
             fitted = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         }
+        double decodedZoom = nativeZoom;
         Rectangle refreshArea = fullscreen
             ? transformArea(subtitleRefresh, source.getWidth(), source.getHeight(),
-                width, height, transform) : null;
-        int[] pixels = FilmCodec.fitInto(source, fitted, transform.zoom(), transform.focusX(), transform.focusY());
+                width, height, transform, decodedZoom) : null;
+        int[] pixels = decodedZoom > 0
+            ? FilmImageFitter.fitPrescaledInto(source, fitted, transform.zoom() / decodedZoom,
+                transform.focusX(), transform.focusY())
+            : FilmCodec.fitInto(source, fitted, transform.zoom(), transform.focusX(), transform.focusY());
         if (fullscreen) {
             clearMetadataPixels(pixels, width);
             FilmFlatPrefilter.apply(pixels, width, height, flatRange, flatColorStep, refreshArea);
@@ -231,10 +240,12 @@ public final class FilmFrameProcessor {
     }
 
     private static Rectangle transformArea(Rectangle area, int sourceWidth, int sourceHeight,
-                                           int width, int height, VideoTransform transform) {
+                                           int width, int height, VideoTransform transform,
+                                           double decodedZoom) {
         if (area == null || area.isEmpty()) return null;
-        double scale = Math.min((double) width / sourceWidth,
-            (double) height / sourceHeight) * transform.zoom();
+        double scale = decodedZoom > 0 ? transform.zoom() / decodedZoom
+            : Math.min((double) width / sourceWidth, (double) height / sourceHeight)
+                * transform.zoom();
         double offsetX = width / 2.0 - sourceWidth * scale * transform.focusX();
         double offsetY = height / 2.0 - sourceHeight * scale * transform.focusY();
         int left = Math.max(0, (int) Math.floor(offsetX + area.x * scale) - 2);

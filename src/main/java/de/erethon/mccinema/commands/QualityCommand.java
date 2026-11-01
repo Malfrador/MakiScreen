@@ -116,7 +116,6 @@ public class QualityCommand {
                 dispatcher.setBandwidthTargetBytesPerSecond(20L * 1024L * 1024L);
             }
         }
-        videoPlayer.refreshImageScalingQuality();
     }
 
     private void showCurrentSettings(CommandSender sender, VideoPlayer videoPlayer, Screen screen) {

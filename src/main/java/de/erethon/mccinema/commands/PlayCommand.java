@@ -9,6 +9,7 @@ import de.erethon.mccinema.screen.Screen;
 import de.erethon.mccinema.video.FrameProcessor;
 import de.erethon.mccinema.video.DcpComposition;
 import de.erethon.mccinema.video.SubtitleCatalog;
+import de.erethon.mccinema.video.SubtitleSidecars;
 import de.erethon.mccinema.video.SubtitleTrack;
 import de.erethon.mccinema.video.VideoPlayer;
 import net.kyori.adventure.bossbar.BossBar;
@@ -348,25 +349,15 @@ public class PlayCommand {
     }
 
     private SubtitleCatalog loadVideoSubtitles(File videoFile) {
-        String name = videoFile.getName();
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
         java.util.Map<String, SubtitleTrack> tracks = new java.util.LinkedHashMap<>();
-        File[] sidecars = videoFile.getParentFile().listFiles((dir, file) -> {
-            String lower = file.toLowerCase(Locale.ROOT);
-            return lower.endsWith(".srt") && lower.startsWith(base.toLowerCase(Locale.ROOT) + ".");
-        });
-        if (sidecars != null) {
-            java.util.Arrays.sort(sidecars, java.util.Comparator.comparing(File::getName));
-            for (File sidecar : sidecars) {
-                String suffix = sidecar.getName().substring(base.length(), sidecar.getName().length() - 4);
-                String label = suffix.isEmpty() ? "default" : suffix.substring(1).toLowerCase(Locale.ROOT);
-                try {
-                    tracks.put(label, SubtitleTrack.fromSrt(sidecar));
-                } catch (Exception error) {
-                    plugin.getLogger().warning("Could not load subtitle file " + sidecar.getName() +
-                        ": " + error.getMessage());
-                }
+        for (File sidecar : SubtitleSidecars.find(videoFile)) {
+            String label = SubtitleSidecars.language(videoFile, sidecar);
+            try {
+                SubtitleTrack track = SubtitleTrack.fromSrt(sidecar);
+                if (!track.isEmpty()) tracks.putIfAbsent(label, track);
+            } catch (Exception error) {
+                plugin.getLogger().warning("Could not load subtitle file " + sidecar.getName() +
+                    ": " + error.getMessage());
             }
         }
         try {

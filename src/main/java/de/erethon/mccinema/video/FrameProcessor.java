@@ -49,6 +49,10 @@ public class FrameProcessor {
         filmFrameProcessor.setHighPrecision(enabled);
     }
 
+    public void setFilmNativeZoom(double zoom) {
+        filmFrameProcessor.setNativeZoom(zoom);
+    }
+
     public boolean isFilmHighPrecision() {
         return filmFrameProcessor.isHighPrecision();
     }
@@ -692,6 +696,20 @@ public class FrameProcessor {
         }
         int offsetX = (int) offsetXLong;
         int offsetY = (int) offsetYLong;
+
+        if (renderedWidth == sourceWidth && renderedHeight == sourceHeight) {
+            int sourceX = Math.max(0, -offsetX);
+            int sourceY = Math.max(0, -offsetY);
+            int targetX = Math.max(0, offsetX);
+            int targetY = Math.max(0, offsetY);
+            int copyWidth = Math.min(sourceWidth - sourceX, targetWidth - targetX);
+            int copyHeight = Math.min(sourceHeight - sourceY, targetHeight - targetY);
+            for (int y = 0; y < copyHeight; y++) {
+                System.arraycopy(sourceIndices, (sourceY + y) * sourceWidth + sourceX,
+                    result, (targetY + y) * targetWidth + targetX, copyWidth);
+            }
+            return result;
+        }
 
         int startX = Math.max(0, offsetX);
         int endX = Math.min(targetWidth, offsetX + renderedWidth);

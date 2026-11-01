@@ -11,6 +11,7 @@ public final class FilmReconstructionTest {
 
     public static void main(String[] args) {
         assertFitClearsBars();
+        assertPrescaledFitClipsAndPans();
         assertFlatPrefilterPreservesEdges();
         assertSubtitleRegionUsesSpatialBlocks();
         assertHighPrecisionDarkMotion();
@@ -295,6 +296,29 @@ public final class FilmReconstructionTest {
         FilmCodec.fitInto(source, target, 1, 0.5, 0.5);
         for (int color : pixels) {
             if (color != 0) throw new AssertionError("Fast fit retained a stale pixel");
+        }
+    }
+
+    private static void assertPrescaledFitClipsAndPans() {
+        BufferedImage source = new BufferedImage(6, 5, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < 5; y++) {
+            for (int x = 0; x < 6; x++) source.setRGB(x, y, (y + 1) << 16 | x + 1);
+        }
+        BufferedImage target = new BufferedImage(4, 3, BufferedImage.TYPE_INT_RGB);
+        int[] pixels = FilmImageFitter.fitPrescaledInto(source, target, 1, 0.5, 0.5);
+        if (pixels[0] != (source.getRGB(1, 1) & 0xffffff)
+            || pixels[11] != (source.getRGB(4, 3) & 0xffffff)) {
+            throw new AssertionError("Native zoom crop did not copy the visible rectangle");
+        }
+        FilmImageFitter.fitPrescaledInto(source, target, 1, 0.75, 0.5);
+        if (pixels[0] != (source.getRGB(2, 1) & 0xffffff)) {
+            throw new AssertionError("Native zoom crop ignored horizontal focus");
+        }
+        BufferedImage narrow = new BufferedImage(2, 3, BufferedImage.TYPE_INT_RGB);
+        java.util.Arrays.fill(pixels, 0xffffff);
+        FilmImageFitter.fitPrescaledInto(narrow, target, 1, 0.5, 0.5);
+        for (int color : pixels) {
+            if (color != 0) throw new AssertionError("Prescaled fit retained a stale bar pixel");
         }
     }
 
