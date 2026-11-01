@@ -45,6 +45,14 @@ public class FrameProcessor {
         return filmFrameProcessor.getTemporalTolerance();
     }
 
+    public void setFilmHighPrecision(boolean enabled) {
+        filmFrameProcessor.setHighPrecision(enabled);
+    }
+
+    public boolean isFilmHighPrecision() {
+        return filmFrameProcessor.isHighPrecision();
+    }
+
     public void setFilmFlatFilter(int channelRange, int colorStep) {
         filmFrameProcessor.setFlatFilter(channelRange, colorStep);
     }

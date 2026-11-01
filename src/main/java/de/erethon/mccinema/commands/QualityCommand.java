@@ -51,6 +51,7 @@ public class QualityCommand {
 
         switch (preset) {
             case QUALITY -> {
+                processor.setFilmHighPrecision(true);
                 processor.setFilmFlatFilter(0, 1);
                 processor.setDitheringMode(FrameProcessor.DitheringMode.ATKINSON);
                 processor.setErrorDiffusionStrength(0.92f);
@@ -71,6 +72,7 @@ public class QualityCommand {
                 dispatcher.setBandwidthTargetBytesPerSecond(1000L * 1024L * 1024L);
             }
             case BALANCED -> {
+                processor.setFilmHighPrecision(false);
                 processor.setFilmFlatFilter(8, 4);
                 processor.setDitheringMode(FrameProcessor.DitheringMode.FLOYD_STEINBERG);
                 processor.setErrorDiffusionStrength(0.78f);
@@ -92,6 +94,7 @@ public class QualityCommand {
                 dispatcher.setBandwidthTargetBytesPerSecond(32L * 1024L * 1024L);
             }
             case PERFORMANCE -> {
+                processor.setFilmHighPrecision(false);
                 processor.setFilmFlatFilter(12, 8);
                 processor.setDitheringMode(FrameProcessor.DitheringMode.FLOYD_STEINBERG_REDUCED);
                 processor.setErrorDiffusionStrength(0.60f);
@@ -113,6 +116,7 @@ public class QualityCommand {
                 dispatcher.setBandwidthTargetBytesPerSecond(20L * 1024L * 1024L);
             }
         }
+        videoPlayer.refreshImageScalingQuality();
     }
 
     private void showCurrentSettings(CommandSender sender, VideoPlayer videoPlayer, Screen screen) {
@@ -135,6 +139,10 @@ public class QualityCommand {
         sender.sendMessage(MM.deserialize("<gray>BW Target: <white>" + (dispatcher.isBandwidthTargetEnabled() ? formatBytes(dispatcher.getBandwidthTargetBytesPerSecond()) + "/s" : "OFF") + "</white>"));
         if (processor.isExperimentalFilm()) {
             int range = processor.getFilmFlatRange();
+            sender.sendMessage(MM.deserialize("<gray>Film precision: <white>"
+                + (processor.isFilmHighPrecision() ? "HIGH" : "ADAPTIVE")
+                + "</white> | Temporal tolerance: <white>"
+                + processor.getFilmTemporalTolerance() + "</white>"));
             sender.sendMessage(MM.deserialize("<gray>Film flat filtering: <white>"
                 + (range == 0 ? "OFF" : "range " + range + ", color step "
                     + processor.getFilmFlatColorStep()) + "</white>"));

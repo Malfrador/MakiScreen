@@ -112,7 +112,7 @@ public final class FilmResourcePack implements Listener {
                 try (var resource = plugin.getResource(source)) {
                     if (resource == null) throw new IOException("Missing decoder resource: " + path);
                     ZipEntry entry = new ZipEntry(path);
-                    entry.setTime(0); // Stable bytes and content-addressed host/cache key.
+                    entry.setTime(0); // Stable bytes and content-addressed host/cache key
                     zip.putNextEntry(entry);
                     if (path.endsWith("fullscreen.json")) {
                         String shader = new String(resource.readAllBytes(), StandardCharsets.UTF_8)
@@ -151,7 +151,7 @@ public final class FilmResourcePack implements Listener {
         UUID playerId = player.getUniqueId();
         if (packs.isEmpty() || unsupported.contains(playerId)) return;
         int protocol = clientProtocol(player);
-        if (protocol <= 0) return; // The connection may not have its protocol attached yet.
+        if (protocol <= 0) return; // The connection may not have its protocol attached yet
         ClientVersion version = ClientVersion.forProtocol(protocol);
         if (version == null) {
             if (unsupported.add(playerId)) {

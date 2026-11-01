@@ -17,12 +17,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class FilmFrameProcessor {
-    // Bound visible prediction errors after a client render skips an interframe.
-    // At 20 Hz this is at most two seconds, with only one extra full refresh
-    // per 40 frames instead of making every scene cut a keyframe burst.
+    // Bound visible prediction errors after a client render skips an interframe
     private static final int MAX_ANCHOR_INTERVAL = 40;
     private static final int MIN_TEMPORAL_TOLERANCE = 4;
-    // Higher values leave a visible 4x4 halo at moving high-contrast edges.
+    // Higher values leave a visible 4x4 halo at moving high-contrast edges
     private static final int MAX_TEMPORAL_TOLERANCE = 8;
     private final ExecutorService executor;
     private final long targetBytesPerSecond;
@@ -61,7 +59,6 @@ public final class FilmFrameProcessor {
         this.targetBytesPerSecond = Math.max(1024L * 1024L, targetBytesPerSecond);
     }
 
-    /** Feedback changes codec reuse precision; it never defers or drops a map update. */
     public void recordBandwidth(long bytesPerViewer) {
         if (!fullscreen || bytesPerViewer <= 0) return;
         long now = System.nanoTime();
@@ -148,8 +145,7 @@ public final class FilmFrameProcessor {
             reconstructed = nextPixels;
         }
         boolean requestedAnchor = anchorRequested.getAndSet(false);
-        // A hard cut naturally falls back to spatial blocks in an interframe.
-        // Forcing a keyframe here sends full patches for every map at once.
+        // Forcing a keyframe here sends full patches for every map at once
         boolean protectAnchor = fullscreen && (lastPixels == null || requestedAnchor);
         boolean periodicAnchor = fullscreen && framesSinceAnchor >= MAX_ANCHOR_INTERVAL;
         boolean anchor = !fullscreen || protectAnchor || periodicAnchor;
@@ -301,8 +297,7 @@ public final class FilmFrameProcessor {
                 }
             }
         }
-        // Grain and resampling make exact temporal matches rare. A useful translation
-        // still has to improve the sampled error by at least 25% over no motion.
+        // Grain and resampling make exact temporal matches rare
         return best * 4 < still * 3 ? new int[]{bestX, bestY} : new int[]{0, 0};
     }
 
@@ -332,8 +327,7 @@ public final class FilmFrameProcessor {
     }
 
     private static void clearMetadataPixels(int[] pixels, int width) {
-        // Keep the marker samples inside an eight-pixel top strip. The film
-        // presentation shader fills this strip from the decoded row below it.
+        // Keep the marker samples inside an eight-pixel top strip so its not as noticeable on the screen
         for (int y = 0; y < 8; y++) {
             int row = y * width;
             for (int x = 0; x < 112; x += 48) {

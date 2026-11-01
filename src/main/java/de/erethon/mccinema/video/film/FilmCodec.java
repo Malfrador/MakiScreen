@@ -54,13 +54,15 @@ public final class FilmCodec {
     }
 
     public static byte[] encodeTile(int[] rgb, int stride, int originX, int originY, byte[] previous) {
-        return encodeTile(rgb, stride, originX, originY, previous, null, null, 0, 0, 0, 0, false, null, 0, null);
+        return encodeTile(rgb, stride, originX, originY, previous, null, null, 0, 0, 0, 0, false,
+            null, 0, null, false);
     }
 
     private static byte[] encodeTile(int[] rgb, int stride, int originX, int originY,
                                      byte[] previous, int[] anchorPixels, int[] olderPixels, int height,
                                      int motionX, int motionY, int temporalTolerance, boolean paletteEnabled,
-                                     int[] motionBlockCounts, int tileIndex, Rectangle refreshArea) {
+                                     int[] motionBlockCounts, int tileIndex, Rectangle refreshArea,
+                                     boolean preciseSpatial) {
         boolean reusePrevious = isEncoded(previous);
         boolean reuseFullscreen = anchorPixels != null && isFullscreenEncoded(previous);
         byte[] result = reuseFullscreen ? previous.clone() : new byte[TILE_SIZE * TILE_SIZE];
@@ -154,7 +156,8 @@ public final class FilmCodec {
                 // Reuse only earlier spatial records. Fullscreen motion records
                 // refer to the retained anchor and cannot stand in for a fresh
                 // spatial block. Anchors themselves always encode afresh.
-                if (!refreshBlock && previousSpatial && !sameBlock(result, previous, macroX, macroY, recordBit)
+                if (!refreshBlock && !preciseSpatial && previousSpatial
+                    && !sameBlock(result, previous, macroX, macroY, recordBit)
                     && visuallyEquivalent(result, previous, macroX, macroY, recordBit)) {
                     copyRecord(previous, result, macroX, macroY, recordBit);
                 }
@@ -227,10 +230,24 @@ public final class FilmCodec {
                                                int frameId, int referenceId,
                                                int[] motionBlockCounts, int tileIndex,
                                                Rectangle refreshArea) {
+        return encodeFullscreenTile(rgb, referencePixels, olderPixels, stride, height,
+            tileX, tileY, tilesWide, tilesHigh, previousTile, motionX, motionY,
+            keyframe, temporalTolerance, frameId, referenceId,
+            motionBlockCounts, tileIndex, refreshArea, false);
+    }
+
+    public static byte[] encodeFullscreenTile(int[] rgb, int[] referencePixels, int[] olderPixels,
+                                               int stride, int height,
+                                               int tileX, int tileY, int tilesWide, int tilesHigh,
+                                               byte[] previousTile, int motionX, int motionY,
+                                               boolean keyframe, int temporalTolerance,
+                                               int frameId, int referenceId,
+                                               int[] motionBlockCounts, int tileIndex,
+                                               Rectangle refreshArea, boolean preciseSpatial) {
         int originX = tileX * TILE_SIZE, originY = tileY * TILE_SIZE;
         byte[] data = encodeTile(rgb, stride, originX, originY, previousTile,
             keyframe ? null : referencePixels, olderPixels, height, motionX, motionY,
-            temporalTolerance, true, motionBlockCounts, tileIndex, refreshArea);
+            temporalTolerance, true, motionBlockCounts, tileIndex, refreshArea, preciseSpatial);
         int[] header = {77, 67, 67, 70, 73, 76, 77, 11,
             tileX, tileY, tilesWide, tilesHigh, 26, 3, 11, keyframe ? 100 : 99};
         for (int i = 0; i < header.length; i++) setSymbol(data, i % 8, i / 8, 255, header[i]);
@@ -559,8 +576,7 @@ public final class FilmCodec {
             Math.max(maxGreen - minGreen, maxBlue - minBlue));
         int allowed = localRange <= 20 ? Math.min(tolerance, 4)
             : localRange <= 40 ? Math.min(tolerance, 8) : tolerance;
-        // Stable blocks do not need a new residual symbol on every small
-        // source fluctuation. The rolling reference itself retains the pixel.
+        // Stable blocks do not need a new residual symbol on every small fluctuation. If the residual is zero, the shader can reuse the prior block's residual.
         if (zeroResidualError <= allowed) return 0;
         int residual = clamp(Math.round(differenceSum / 48.0f), -128, 127);
         int largestDifference = 0;
@@ -672,8 +688,7 @@ public final class FilmCodec {
         double previousCr = get(previous, macroX, macroY, recordBit + 24, 8) - 128.0;
         int currentDetail = get(current, macroX, macroY, recordBit + 96, 13);
         int previousDetail = get(previous, macroX, macroY, recordBit + 96, 13);
-        // Protect dark ramps and high-contrast text/edges. Modest midtone detail
-        // may retain up to three levels; reference is retained data, never raw last input.
+        // Protect dark ramps and high-contrast text/edges
         double tolerance = currentMin < 32 || currentMax - currentMin > 64 ? 1.0 : 3.0;
         if (Math.abs(currentMin - previousMin) > 4 || Math.abs(currentMax - previousMax) > 4
             || Math.abs(currentCb - previousCb) > 3 || Math.abs(currentCr - previousCr) > 3) {

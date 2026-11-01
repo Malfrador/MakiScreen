@@ -605,11 +605,23 @@ public class VideoPlayer {
         int decodeHeight = Math.max(1, (int) Math.round(sourceHeight * fitScale));
         decoder.setImageWidth(decodeWidth);
         decoder.setImageHeight(decodeHeight);
-        decoder.setImageScalingFlags(org.bytedeco.ffmpeg.global.swscale.SWS_BILINEAR);
+        decoder.setImageScalingFlags(imageScalingFlags());
 
         plugin.getLogger().info("Fitting video during native conversion from " +
             sourceWidth + "x" + sourceHeight + " to " + decodeWidth + "x" + decodeHeight +
             " for screen " + screen.getName());
+    }
+
+    public void refreshImageScalingQuality() {
+        FFmpegFrameGrabber decoder = grabber;
+        if (decoder != null) decoder.setImageScalingFlags(imageScalingFlags());
+    }
+
+    private int imageScalingFlags() {
+        return frameProcessor.isFilmHighPrecision()
+            ? org.bytedeco.ffmpeg.global.swscale.SWS_BICUBIC
+                | org.bytedeco.ffmpeg.global.swscale.SWS_ACCURATE_RND
+            : org.bytedeco.ffmpeg.global.swscale.SWS_BILINEAR;
     }
 
     public void play() {

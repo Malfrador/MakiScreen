@@ -23,7 +23,7 @@ public final class FilmPatchPlanner {
             || bounding.changedPixelCount() >= bounding.getDataSize() * 0.85) {
             return List.of(bounding);
         }
-        // At most one initial rectangle per row, with no boxed keys or per-run objects.
+        // At most one initial rectangle per row
         int[] left = new int[128], right = new int[128];
         int[] top = new int[128], bottom = new int[128];
         int count = 0;
@@ -48,7 +48,7 @@ public final class FilmPatchPlanner {
             count++;
         }
         if (count == 0) return List.of();
-        // Adjacent vertical bands never overlap, so merging cannot duplicate payload.
+        // Adjacent vertical bands never overlap
         while (count > 1) {
             int best = -1, bestExtra = Integer.MAX_VALUE;
             for (int i = 0; i + 1 < count; i++) {

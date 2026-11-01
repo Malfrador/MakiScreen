@@ -13,6 +13,7 @@ public final class FilmReconstructionTest {
         assertFitClearsBars();
         assertFlatPrefilterPreservesEdges();
         assertSubtitleRegionUsesSpatialBlocks();
+        assertHighPrecisionDarkMotion();
         assertRegionPaletteTransitions();
         int[] source = new int[WIDTH * HEIGHT];
         Random random = new Random(0x4d434346494c4dL);
@@ -110,6 +111,42 @@ public final class FilmReconstructionTest {
         if (ordinaryCount[0] - protectedCount[0] != 16) {
             throw new AssertionError("Subtitle refresh did not spatially encode 16 blocks: "
                 + ordinaryCount[0] + " versus " + protectedCount[0]);
+        }
+    }
+
+    private static void assertHighPrecisionDarkMotion() {
+        int width = 128, height = 128;
+        int[] source = new int[width * height];
+        Random random = new Random(0xDA4C);
+        for (int i = 0; i < source.length; i++) {
+            int shade = random.nextInt(96);
+            source[i] = shade << 16 | shade << 8 | shade;
+        }
+        byte[] anchor = FilmCodec.encodeFullscreenTile(source, null, null,
+            width, height, 0, 0, 1, 1, null, 0, 0, true, 8, 1, 0, null, 0);
+        int[] reference = new int[source.length];
+        FilmCodec.reconstructFullscreenTile(anchor, null, reference, width, height, 0, 0);
+        int[] next = brighten(reference, 6);
+        byte[] adaptive = FilmCodec.encodeFullscreenTile(next, reference, null,
+            width, height, 0, 0, 1, 1, anchor, 0, 0, false, 8, 2, 1,
+            null, 0, null, false);
+        byte[] precise = FilmCodec.encodeFullscreenTile(next, reference, null,
+            width, height, 0, 0, 1, 1, anchor, 0, 0, false, 1, 2, 1,
+            null, 0, null, true);
+        int[] adaptivePixels = new int[source.length];
+        int[] precisePixels = new int[source.length];
+        FilmCodec.reconstructFullscreenTile(adaptive, reference,
+            adaptivePixels, width, height, 0, 0);
+        FilmCodec.reconstructFullscreenTile(precise, reference,
+            precisePixels, width, height, 0, 0);
+        long adaptiveError = 0, preciseError = 0;
+        for (int i = 0; i < next.length; i++) {
+            adaptiveError += Math.abs((next[i] & 255) - (adaptivePixels[i] & 255));
+            preciseError += Math.abs((next[i] & 255) - (precisePixels[i] & 255));
+        }
+        if (preciseError * 2 >= adaptiveError) {
+            throw new AssertionError("High precision did not reduce dark-frame error: "
+                + adaptiveError + " versus " + preciseError);
         }
     }
 
