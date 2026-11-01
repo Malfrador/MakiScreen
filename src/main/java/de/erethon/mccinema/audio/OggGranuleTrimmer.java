@@ -6,7 +6,6 @@ import java.nio.file.Path;
 
 /** Trims Vorbis encoder padding using the final Ogg page's sample position.
  *  We need perfect 10s chunks without any silence padding, otherwise the video and audio will drift out of sync. */
- * */
 final class OggGranuleTrimmer {
     private OggGranuleTrimmer() {}
 
