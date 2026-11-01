@@ -6,6 +6,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.font.FontRenderContext;
 import java.awt.font.GlyphVector;
@@ -22,34 +23,57 @@ final class SubtitleRenderer {
     private List<Placement> placements = List.of();
     private int cachedWidth;
     private int cachedHeight;
+    private Rectangle previousBounds;
+    private Rectangle refreshBounds;
+    private int refreshFrames;
 
     synchronized void setTrack(SubtitleTrack track) {
         this.track = track;
-        cachedCues = List.of();
-        placements = List.of();
     }
 
-    synchronized void render(BufferedImage frame, long timeUs) {
-        if (track == null || track.isEmpty()) return;
-        List<SubtitleTrack.Cue> active = track.activeAt(timeUs);
-        if (active.isEmpty()) return;
+    /** The returned source-picture area needs a short spatial carrier refresh. */
+    synchronized Rectangle render(BufferedImage frame, long timeUs) {
+        List<SubtitleTrack.Cue> active = track == null || track.isEmpty()
+            ? List.of() : track.activeAt(timeUs);
         if (!active.equals(cachedCues) || frame.getWidth() != cachedWidth || frame.getHeight() != cachedHeight) {
+            Rectangle oldBounds = previousBounds;
             cachedCues = active;
             cachedWidth = frame.getWidth();
             cachedHeight = frame.getHeight();
             placements = prepare(active, cachedWidth, cachedHeight);
-        }
-        Graphics2D graphics = frame.createGraphics();
-        try {
-            for (Placement placement : placements) {
-                float alpha = opacity(placement.cue(), timeUs);
-                if (alpha <= 0) continue;
-                graphics.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-                graphics.drawImage(placement.image(), placement.x(), placement.y(), null);
+            previousBounds = bounds(placements, cachedWidth, cachedHeight);
+            if (oldBounds != null || previousBounds != null) {
+                refreshBounds = oldBounds == null ? previousBounds
+                    : previousBounds == null ? oldBounds : oldBounds.union(previousBounds);
+                refreshFrames = 3;
             }
-        } finally {
-            graphics.dispose();
         }
+        if (!placements.isEmpty()) {
+            Graphics2D graphics = frame.createGraphics();
+            try {
+                for (Placement placement : placements) {
+                    float alpha = opacity(placement.cue(), timeUs);
+                    if (alpha <= 0) continue;
+                    graphics.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
+                    graphics.drawImage(placement.image(), placement.x(), placement.y(), null);
+                }
+            } finally {
+                graphics.dispose();
+            }
+        }
+        return refreshFrames-- > 0 && refreshBounds != null ? new Rectangle(refreshBounds) : null;
+    }
+
+    private static Rectangle bounds(List<Placement> placements, int width, int height) {
+        Rectangle result = null;
+        Rectangle frame = new Rectangle(0, 0, width, height);
+        for (Placement placement : placements) {
+            Rectangle area = new Rectangle(placement.x(), placement.y(),
+                placement.image().getWidth(), placement.image().getHeight()).intersection(frame);
+            if (area.isEmpty()) continue;
+            result = result == null ? area : result.union(area);
+        }
+        return result;
     }
 
     private static float opacity(SubtitleTrack.Cue cue, long timeUs) {

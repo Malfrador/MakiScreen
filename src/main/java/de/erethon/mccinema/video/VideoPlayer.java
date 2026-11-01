@@ -1042,11 +1042,11 @@ public class VideoPlayer {
                 performanceMetrics.recordImageConversion(conversionEnd - conversionStart);
                 if (fullscreenSlot != Long.MIN_VALUE) lastFullscreenOutputSlot = fullscreenSlot;
             }
-            if (!liveStream) {
-                subtitleRenderer.render(image, Math.round(frameNum * 1_000_000.0 / frameRate));
-            }
+            java.awt.Rectangle subtitleRefresh = !liveStream
+                ? subtitleRenderer.render(image, Math.round(frameNum * 1_000_000.0 / frameRate)) : null;
             FrameProcessor.ProcessedFrame processedFrame = frameProcessor.processFrame(
-                image, screen.getPixelWidth(), screen.getPixelHeight(), performanceMetrics, videoTransform
+                image, screen.getPixelWidth(), screen.getPixelHeight(), performanceMetrics,
+                videoTransform, subtitleRefresh
             );
 
             if (fullscreenSlot != Long.MIN_VALUE) {

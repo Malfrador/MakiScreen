@@ -97,7 +97,8 @@ public final class FilmResourcePack implements Listener {
                 "assets/mcc/shaders/post/fullscreen_present.fsh"));
             if (packKey.fullscreen() && packKey.experimental()) paths.addAll(java.util.List.of(
                 "assets/mcc/shaders/post/fullscreen_decode.fsh",
-                "assets/mcc/shaders/post/frame_state.fsh"));
+                "assets/mcc/shaders/post/frame_state.fsh",
+                "assets/mcc/shaders/post/fullscreen_present_film.fsh"));
             for (String path : paths) {
                 String source = packKey.fullscreen() && !packKey.experimental() && path.endsWith("text.fsh")
                     ? "film-pack/26.3-fullscreen/assets/minecraft/shaders/core/text-map.fsh"

@@ -1,5 +1,6 @@
 package de.erethon.mccinema.video.film;
 
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.util.Random;
 
@@ -11,6 +12,7 @@ public final class FilmReconstructionTest {
     public static void main(String[] args) {
         assertFitClearsBars();
         assertFlatPrefilterPreservesEdges();
+        assertSubtitleRegionUsesSpatialBlocks();
         assertRegionPaletteTransitions();
         int[] source = new int[WIDTH * HEIGHT];
         Random random = new Random(0x4d434346494c4dL);
@@ -86,6 +88,29 @@ public final class FilmReconstructionTest {
         assertSkippedFrameRepairs(key, keyTiles);
         assertSkippedBlackWhiteEdge();
         System.out.println("PASS: palette regions, rolling reference, skipped frames, and reconstruction");
+    }
+
+    private static void assertSubtitleRegionUsesSpatialBlocks() {
+        int width = 128, height = 128;
+        int[] source = new int[width * height];
+        Random random = new Random(7127);
+        for (int i = 0; i < source.length; i++) source[i] = random.nextInt(0x1000000);
+        byte[] anchor = FilmCodec.encodeFullscreenTile(source, null, null,
+            width, height, 0, 0, 1, 1, null, 0, 0, true, 8, 1, 0, null, 0);
+        int[] reference = new int[source.length];
+        FilmCodec.reconstructFullscreenTile(anchor, null, reference, width, height, 0, 0);
+        int[] ordinaryCount = {0};
+        FilmCodec.encodeFullscreenTile(reference, reference, null,
+            width, height, 0, 0, 1, 1, anchor, 0, 0, false, 8, 2, 1,
+            ordinaryCount, 0);
+        int[] protectedCount = {0};
+        FilmCodec.encodeFullscreenTile(reference, reference, null,
+            width, height, 0, 0, 1, 1, anchor, 0, 0, false, 8, 2, 1,
+            protectedCount, 0, new Rectangle(32, 32, 16, 16));
+        if (ordinaryCount[0] - protectedCount[0] != 16) {
+            throw new AssertionError("Subtitle refresh did not spatially encode 16 blocks: "
+                + ordinaryCount[0] + " versus " + protectedCount[0]);
+        }
     }
 
     private static void assertRegionPaletteTransitions() {
@@ -295,7 +320,7 @@ public final class FilmReconstructionTest {
     }
 
     private static void assertMetadataBlack(int[] decoded) {
-        for (int y = 0; y < 16; y++) {
+        for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 112; x++) {
                 if (!metadataPixel(x, y)) continue;
                 if (decoded[y * WIDTH + x] != 0) {
@@ -373,7 +398,7 @@ public final class FilmReconstructionTest {
     }
 
     private static boolean metadataPixel(int x, int y) {
-        return y < 16 && (x < 16 || (x >= 48 && x < 64)
+        return y < 8 && (x < 16 || (x >= 48 && x < 64)
             || (x >= 96 && x < 112));
     }
 }

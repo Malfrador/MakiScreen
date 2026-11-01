@@ -7,6 +7,7 @@ import de.erethon.mccinema.video.PacketDispatcher;
 import de.erethon.mccinema.video.PerformanceMetrics;
 import de.erethon.mccinema.video.VideoTransform;
 
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,6 +35,7 @@ public final class FilmFrameProcessor {
     private int framesSinceAnchor;
     private int lastFrameId;
     private volatile int temporalTolerance = 8;
+    private volatile boolean highPrecision;
     private volatile int flatRange = 8;
     private volatile int flatColorStep = 4;
     private volatile double measuredBytesPerSecond;
@@ -48,7 +50,7 @@ public final class FilmFrameProcessor {
         framesSinceAnchor = 0;
         lastFrameId = 0;
         anchorRequested.set(false);
-        temporalTolerance = 8;
+        temporalTolerance = highPrecision ? 1 : 8;
         measuredBytesPerSecond = 0;
         bandwidthWindowStart = 0;
         bandwidthWindowBytes = 0;
@@ -69,7 +71,9 @@ public final class FilmFrameProcessor {
         if (elapsed < 1_000_000_000L) return;
         double bytesPerSecond = bandwidthWindowBytes * 1_000_000_000.0 / elapsed;
         measuredBytesPerSecond = bytesPerSecond;
-        if (bytesPerSecond > targetBytesPerSecond * 1.10) {
+        if (highPrecision) {
+            temporalTolerance = 1;
+        } else if (bytesPerSecond > targetBytesPerSecond * 1.10) {
             temporalTolerance = Math.min(MAX_TEMPORAL_TOLERANCE, temporalTolerance + 2);
         } else if (bytesPerSecond < targetBytesPerSecond * 0.75) {
             temporalTolerance = Math.max(MIN_TEMPORAL_TOLERANCE, temporalTolerance - 1);
@@ -80,6 +84,15 @@ public final class FilmFrameProcessor {
 
     public int getTemporalTolerance() {
         return fullscreen ? temporalTolerance : 0;
+    }
+
+    public void setHighPrecision(boolean enabled) {
+        highPrecision = enabled;
+        temporalTolerance = enabled ? 1 : 8;
+    }
+
+    public boolean isHighPrecision() {
+        return highPrecision;
     }
 
     public void setFlatFilter(int channelRange, int colorStep) {
@@ -106,16 +119,20 @@ public final class FilmFrameProcessor {
     }
 
     public FrameProcessor.ProcessedFrame process(BufferedImage source, Screen screen,
-                                                 VideoTransform transform, PerformanceMetrics metrics) {
+                                                 VideoTransform transform, PerformanceMetrics metrics,
+                                                 Rectangle subtitleRefresh) {
         long start = System.nanoTime();
         int width = screen.getPixelWidth(), height = screen.getPixelHeight();
         if (fitted == null || fitted.getWidth() != width || fitted.getHeight() != height) {
             fitted = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         }
+        Rectangle refreshArea = fullscreen
+            ? transformArea(subtitleRefresh, source.getWidth(), source.getHeight(),
+                width, height, transform) : null;
         int[] pixels = FilmCodec.fitInto(source, fitted, transform.zoom(), transform.focusX(), transform.focusY());
         if (fullscreen) {
             clearMetadataPixels(pixels, width);
-            FilmFlatPrefilter.apply(pixels, width, height, flatRange, flatColorStep);
+            FilmFlatPrefilter.apply(pixels, width, height, flatRange, flatColorStep, refreshArea);
         }
         if (metrics != null) metrics.recordUpscaling(System.nanoTime() - start);
         start = System.nanoTime();
@@ -138,22 +155,23 @@ public final class FilmFrameProcessor {
         boolean anchor = !fullscreen || protectAnchor || periodicAnchor;
         int[] motion = fullscreen && !anchor ? estimateMotion(pixels, lastPixels, width, height) : new int[]{0, 0};
         int tolerance = temporalTolerance;
+        boolean preciseSpatial = highPrecision;
         int[] frameReference = reconstructed;
         int frameId = fullscreen ? (lastFrameId % FilmCodec.FRAME_ID_MASK) + 1 : 0;
         int referenceId = anchor ? 0 : lastFrameId;
         if (tiles.size() < 4) {
             for (int i = 0; i < tiles.size(); i++) encodeTile(tiles.get(i), pixels, lastPixels,
                 skippedFramePixels, width, height,
-                screen.getMapWidth(), screen.getMapHeight(), motion, anchor, tolerance,
-                frameId, referenceId, motionBlockCounts, frameReference, encoded, full, i);
+                screen.getMapWidth(), screen.getMapHeight(), motion, anchor, tolerance, preciseSpatial,
+                frameId, referenceId, refreshArea, motionBlockCounts, frameReference, encoded, full, i);
         } else {
             Future<?>[] futures = new Future<?>[tiles.size()];
             for (int i = 0; i < tiles.size(); i++) {
                 int index = i;
                 futures[i] = executor.submit(() -> encodeTile(tiles.get(index), pixels, lastPixels,
                     skippedFramePixels, width, height,
-                    screen.getMapWidth(), screen.getMapHeight(), motion, anchor, tolerance,
-                    frameId, referenceId, motionBlockCounts, frameReference, encoded, full, index));
+                    screen.getMapWidth(), screen.getMapHeight(), motion, anchor, tolerance, preciseSpatial,
+                    frameId, referenceId, refreshArea, motionBlockCounts, frameReference, encoded, full, index));
             }
             for (Future<?> future : futures) {
                 try {
@@ -186,7 +204,8 @@ public final class FilmFrameProcessor {
     private void encodeTile(MapTile tile, int[] pixels, int[] anchorPixels,
                             int[] skippedFramePixels, int width, int height,
                             int tilesWide, int tilesHigh, int[] motion, boolean anchor,
-                            int tolerance, int frameId, int referenceId,
+                            int tolerance, boolean preciseSpatial, int frameId, int referenceId,
+                            Rectangle refreshArea,
                             int[] motionBlockCounts,
                             int[] reconstructed,
                             PacketDispatcher.TileUpdate[] updates, byte[][] full, int index) {
@@ -197,7 +216,7 @@ public final class FilmFrameProcessor {
                 width, height,
                 tile.getPixelOffsetX() / 128, tile.getPixelOffsetY() / 128,
                 tilesWide, tilesHigh, previousData, motion[0], motion[1], anchor, tolerance,
-                frameId, referenceId, motionBlockCounts, index);
+                frameId, referenceId, motionBlockCounts, index, refreshArea, preciseSpatial);
         } else if (anchorPixels != null && anchorPixels.length == pixels.length
             && FilmCodec.isEncoded(previousData) && tileUnchanged(tile, pixels, anchorPixels, width)) {
             data = previousData;
@@ -209,8 +228,46 @@ public final class FilmFrameProcessor {
                 tile.getPixelOffsetX(), tile.getPixelOffsetY());
         }
         full[tile.getTileIndex()] = data;
-        updates[index] = new PacketDispatcher.TileUpdate(tile, tile.calculateDirtyRegionFromSent(data, true), data);
+        MapTile.DirtyRegion refreshPatch = fullscreen ? carrierRefresh(tile, data, refreshArea) : null;
+        updates[index] = new PacketDispatcher.TileUpdate(tile,
+            tile.calculateDirtyRegionFromSent(data, true), data, refreshPatch);
         tile.setLastFrameData(data);
+    }
+
+    private static Rectangle transformArea(Rectangle area, int sourceWidth, int sourceHeight,
+                                           int width, int height, VideoTransform transform) {
+        if (area == null || area.isEmpty()) return null;
+        double scale = Math.min((double) width / sourceWidth,
+            (double) height / sourceHeight) * transform.zoom();
+        double offsetX = width / 2.0 - sourceWidth * scale * transform.focusX();
+        double offsetY = height / 2.0 - sourceHeight * scale * transform.focusY();
+        int left = Math.max(0, (int) Math.floor(offsetX + area.x * scale) - 2);
+        int top = Math.max(0, (int) Math.floor(offsetY + area.y * scale) - 2);
+        int right = Math.min(width, (int) Math.ceil(offsetX + (area.x + area.width) * scale) + 2);
+        int bottom = Math.min(height, (int) Math.ceil(offsetY + (area.y + area.height) * scale) + 2);
+        return right > left && bottom > top
+            ? new Rectangle(left, top, right - left, bottom - top) : null;
+    }
+
+    /** Every 16x16 carrier macro stores the corresponding 16x16 picture area. */
+    private static MapTile.DirtyRegion carrierRefresh(MapTile tile, byte[] data, Rectangle area) {
+        if (area == null) return null;
+        Rectangle intersection = area.intersection(new Rectangle(tile.getPixelOffsetX(),
+            tile.getPixelOffsetY(), MapTile.SIZE, MapTile.SIZE));
+        if (intersection.isEmpty()) return null;
+        int left = (intersection.x - tile.getPixelOffsetX()) & ~15;
+        int top = (intersection.y - tile.getPixelOffsetY()) & ~15;
+        int right = Math.min(MapTile.SIZE,
+            (intersection.x + intersection.width - tile.getPixelOffsetX() + 15) & ~15);
+        int bottom = Math.min(MapTile.SIZE,
+            (intersection.y + intersection.height - tile.getPixelOffsetY() + 15) & ~15);
+        int patchWidth = right - left, patchHeight = bottom - top;
+        byte[] patch = new byte[patchWidth * patchHeight];
+        for (int y = 0; y < patchHeight; y++) {
+            System.arraycopy(data, (top + y) * MapTile.SIZE + left,
+                patch, y * patchWidth, patchWidth);
+        }
+        return new MapTile.DirtyRegion(left, top, patchWidth, patchHeight, patch);
     }
 
     private static int[] estimateMotion(int[] current, int[] previous, int width, int height) {
@@ -275,7 +332,9 @@ public final class FilmFrameProcessor {
     }
 
     private static void clearMetadataPixels(int[] pixels, int width) {
-        for (int y = 0; y < 16; y++) {
+        // Keep the marker samples inside an eight-pixel top strip. The film
+        // presentation shader fills this strip from the decoded row below it.
+        for (int y = 0; y < 8; y++) {
             int row = y * width;
             for (int x = 0; x < 112; x += 48) {
                 Arrays.fill(pixels, row + x, row + x + 16, 0);

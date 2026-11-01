@@ -1,5 +1,6 @@
 package de.erethon.mccinema.video.film;
 
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
 
@@ -53,13 +54,13 @@ public final class FilmCodec {
     }
 
     public static byte[] encodeTile(int[] rgb, int stride, int originX, int originY, byte[] previous) {
-        return encodeTile(rgb, stride, originX, originY, previous, null, null, 0, 0, 0, 0, false, null, 0);
+        return encodeTile(rgb, stride, originX, originY, previous, null, null, 0, 0, 0, 0, false, null, 0, null);
     }
 
     private static byte[] encodeTile(int[] rgb, int stride, int originX, int originY,
                                      byte[] previous, int[] anchorPixels, int[] olderPixels, int height,
                                      int motionX, int motionY, int temporalTolerance, boolean paletteEnabled,
-                                     int[] motionBlockCounts, int tileIndex) {
+                                     int[] motionBlockCounts, int tileIndex, Rectangle refreshArea) {
         boolean reusePrevious = isEncoded(previous);
         boolean reuseFullscreen = anchorPixels != null && isFullscreenEncoded(previous);
         byte[] result = reuseFullscreen ? previous.clone() : new byte[TILE_SIZE * TILE_SIZE];
@@ -77,6 +78,11 @@ public final class FilmCodec {
                     int region = my * 8 + mx;
                     if (!FilmRegionPalette.isPalette(previous, mx, my)) continue;
                     previousPalette[region] = true;
+                    if (refreshArea != null && refreshArea.intersects(
+                        originX + mx * 16, originY + my * 16, 16, 16)) {
+                        FilmRegionPalette.clear(result, mx, my);
+                        continue;
+                    }
                     int[] palette = FilmRegionPalette.find(rgb, stride, originX, originY, mx, my);
                     if (palette != null) {
                         FilmRegionPalette.write(result, mx, my, palette);
@@ -96,7 +102,9 @@ public final class FilmCodec {
                 if (paletteEnabled && paletteRegions[region]) continue;
                 boolean priorPalette = paletteEnabled && previousPalette[region];
                 int recordBit = ((by & 3) * 4 + (bx & 3)) * RECORD_BITS;
-                if (anchorPixels != null
+                boolean refreshBlock = refreshArea != null && refreshArea.intersects(
+                    originX + bx * 4, originY + by * 4, 4, 4);
+                if (!refreshBlock && anchorPixels != null
                     && writeMotionBlock(result, previous, reuseFullscreen && !priorPalette,
                     rgb, anchorPixels, olderPixels, stride, height, originX, originY, bx, by,
                     motionX, motionY, localVectors[macroY * 8 + macroX], temporalTolerance)) {
@@ -146,7 +154,7 @@ public final class FilmCodec {
                 // Reuse only earlier spatial records. Fullscreen motion records
                 // refer to the retained anchor and cannot stand in for a fresh
                 // spatial block. Anchors themselves always encode afresh.
-                if (previousSpatial && !sameBlock(result, previous, macroX, macroY, recordBit)
+                if (!refreshBlock && previousSpatial && !sameBlock(result, previous, macroX, macroY, recordBit)
                     && visuallyEquivalent(result, previous, macroX, macroY, recordBit)) {
                     copyRecord(previous, result, macroX, macroY, recordBit);
                 }
@@ -159,6 +167,8 @@ public final class FilmCodec {
                     int region = my * 8 + mx;
                     if (paletteRegions[region]) continue;
                     FilmRegionPalette.clearFlag(result, mx, my);
+                    if (refreshArea != null && refreshArea.intersects(
+                        originX + mx * 16, originY + my * 16, 16, 16)) continue;
                     if (spatialRegions[region] < 8) continue;
                     if (anchorPixels != null && reuseFullscreen
                         && FilmRegionPalette.changedSymbols(result, previous, mx, my) < 40) continue;
@@ -203,10 +213,24 @@ public final class FilmCodec {
                                                boolean keyframe, int temporalTolerance,
                                                int frameId, int referenceId,
                                                int[] motionBlockCounts, int tileIndex) {
+        return encodeFullscreenTile(rgb, referencePixels, olderPixels, stride, height,
+            tileX, tileY, tilesWide, tilesHigh, previousTile, motionX, motionY,
+            keyframe, temporalTolerance, frameId, referenceId,
+            motionBlockCounts, tileIndex, null);
+    }
+
+    public static byte[] encodeFullscreenTile(int[] rgb, int[] referencePixels, int[] olderPixels,
+                                               int stride, int height,
+                                               int tileX, int tileY, int tilesWide, int tilesHigh,
+                                               byte[] previousTile, int motionX, int motionY,
+                                               boolean keyframe, int temporalTolerance,
+                                               int frameId, int referenceId,
+                                               int[] motionBlockCounts, int tileIndex,
+                                               Rectangle refreshArea) {
         int originX = tileX * TILE_SIZE, originY = tileY * TILE_SIZE;
         byte[] data = encodeTile(rgb, stride, originX, originY, previousTile,
             keyframe ? null : referencePixels, olderPixels, height, motionX, motionY,
-            temporalTolerance, true, motionBlockCounts, tileIndex);
+            temporalTolerance, true, motionBlockCounts, tileIndex, refreshArea);
         int[] header = {77, 67, 67, 70, 73, 76, 77, 11,
             tileX, tileY, tilesWide, tilesHigh, 26, 3, 11, keyframe ? 100 : 99};
         for (int i = 0; i < header.length; i++) setSymbol(data, i % 8, i / 8, 255, header[i]);
@@ -405,7 +429,7 @@ public final class FilmCodec {
                     int py = by * 4 + iy, y = originY + py;
                     for (int ix = 0; ix < 4; ix++) {
                         int px = bx * 4 + ix, x = originX + px;
-                        if (metadataBlock && py < 16
+                        if (metadataBlock && py < 8
                             && (px < 16 || (px >= 48 && px < 64)
                                 || (px >= 96 && px < 112))) {
                             reconstructed[y * stride + x] = 0;

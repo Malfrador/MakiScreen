@@ -22,7 +22,7 @@ int sequence(ivec3 bytes) {
 
 void main() {
     ivec2 frameSize = textureSize(PreviousSampler, 0);
-    ivec3 marker = framePixel(ivec2(104, 8), frameSize);
+    ivec3 marker = framePixel(ivec2(104, 4), frameSize);
     ivec2 pixel = clamp(ivec2(texCoord * vec2(frameSize)), ivec2(0), frameSize - 1);
     ivec2 mainSize = textureSize(CurrentSampler, 0);
     ivec2 mainPixel = clamp(ivec2(texCoord * vec2(mainSize)), ivec2(0), mainSize - 1);
@@ -31,7 +31,7 @@ void main() {
         fragColor = current;
         return;
     }
-    int incoming = sequence(framePixel(ivec2(8, 8), frameSize));
+    int incoming = sequence(framePixel(ivec2(8, 4), frameSize));
     ivec3 committedBytes = ivec3(round(texelFetch(StateSampler, ivec2(0), 0).rgb * 255.0));
     int committed = sequence(committedBytes);
     // A missed interframe can happen when two bundles reach one client tick.
@@ -42,7 +42,7 @@ void main() {
         fragColor = texelFetch(PreviousSampler, pixel, 0);
         return;
     }
-    if (pixel.y >= frameSize.y - 16
+    if (pixel.y >= frameSize.y - 8
         && (pixel.x < 16 || (pixel.x >= 48 && pixel.x < 64)
             || (pixel.x >= 96 && pixel.x < 112))) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);

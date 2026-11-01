@@ -40,8 +40,11 @@
     },
     {
       "vertex_shader": "minecraft:core/screenquad",
-      "fragment_shader": "mcc:post/fullscreen_present",
-      "inputs": [{"sampler_name": "In", "target": "resolved"}],
+      "fragment_shader": "mcc:post/fullscreen_present_film",
+      "inputs": [
+        {"sampler_name": "In", "target": "resolved"},
+        {"sampler_name": "State", "target": "state"}
+      ],
       "output": "minecraft:main"
     }
   ]

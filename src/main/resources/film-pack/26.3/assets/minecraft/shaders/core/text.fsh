@@ -71,7 +71,7 @@ void main() {
         bool temporal = fullscreen && mccSymbol(ivec2(127, 15)) == 11;
         bool firstTile = temporal && mccSymbol(ivec2(15, 31)) == 0
             && mccSymbol(ivec2(31, 31)) == 0;
-        bool metadataPixel = firstTile && pixel.y < 16
+        bool metadataPixel = firstTile && pixel.y < 8
             && ((pixel.x < 16) || (pixel.x >= 48 && pixel.x < 64)
                 || (pixel.x >= 96 && pixel.x < 112));
         vec3 decoded;

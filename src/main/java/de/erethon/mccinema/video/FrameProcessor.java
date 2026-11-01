@@ -7,6 +7,7 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.Plugin;
 
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.util.ArrayList;
@@ -258,9 +259,15 @@ public class FrameProcessor {
 
     public ProcessedFrame processFrame(BufferedImage sourceImage, int targetWidth, int targetHeight,
                                        PerformanceMetrics metrics, VideoTransform transform) {
+        return processFrame(sourceImage, targetWidth, targetHeight, metrics, transform, null);
+    }
+
+    public ProcessedFrame processFrame(BufferedImage sourceImage, int targetWidth, int targetHeight,
+                                       PerformanceMetrics metrics, VideoTransform transform,
+                                       Rectangle subtitleRefresh) {
         if (experimentalFilm) {
             return filmFrameProcessor.process(sourceImage, screen,
-                transform == null ? VideoTransform.DEFAULT : transform, metrics);
+                transform == null ? VideoTransform.DEFAULT : transform, metrics, subtitleRefresh);
         }
         int sourceWidth = sourceImage.getWidth();
         int sourceHeight = sourceImage.getHeight();

@@ -540,12 +540,13 @@ public class PacketDispatcher {
         int packetCount = 0;
         long boundingBytes = 0, fullMapBytes = 0;
         for (TileUpdate update : updates) {
-            if (update.dirtyRegion() == null) continue;
+            if (update.dirtyRegion() == null && update.refreshRegion() == null) continue;
             PreparedUpdate plan = prepareUpdate(update, 100, 0, filmPatchesPerTile);
             if (plan == null || plan.regions().isEmpty()) continue;
             prepared.add(plan);
             packetCount += plan.regions().size();
-            boundingBytes += update.dirtyRegion().getDataSize() + MAP_PACKET_OVERHEAD_BYTES;
+            boundingBytes += (update.dirtyRegion() == null ? 0
+                : update.dirtyRegion().getDataSize()) + MAP_PACKET_OVERHEAD_BYTES;
             fullMapBytes += MapTile.TOTAL_PIXELS + MAP_PACKET_OVERHEAD_BYTES;
         }
         if (packetCount > MAX_PACKETS_PER_BUNDLE) {
@@ -555,7 +556,10 @@ public class PacketDispatcher {
             }
             List<PreparedUpdate> compact = new ArrayList<>(prepared.size());
             for (PreparedUpdate plan : prepared) {
-                MapTile.DirtyRegion region = plan.update().dirtyRegion();
+                MapTile.DirtyRegion region = plan.update().refreshRegion() == null
+                    ? plan.update().dirtyRegion()
+                    : new MapTile.DirtyRegion(0, 0, MapTile.SIZE, MapTile.SIZE,
+                        plan.update().mapData());
                 compact.add(new PreparedUpdate(plan.update(), List.of(region),
                     region.getDataSize(), region.getDataSize()));
             }
@@ -642,7 +646,9 @@ public class PacketDispatcher {
                                          int effectiveMinPatchArea, int bundleRegionLimit) {
         MapTile.DirtyRegion dirtyRegion = update.dirtyRegion();
         if (dirtyRegion == null) {
-            return null;
+            return update.refreshRegion() == null ? null
+                : new PreparedUpdate(update, List.of(update.refreshRegion()),
+                    update.refreshRegion().getDataSize(), 0);
         }
 
         byte[] mapData = update.mapData();
@@ -652,15 +658,15 @@ public class PacketDispatcher {
             if (fullscreenFilm && de.erethon.mccinema.video.film.FilmCodec.isFullscreenAnchor(mapData)) {
                 // Send an anchor in one patch per map. Planning many tiny patches
                 // makes the keyframe a packet/CPU spike and can defer other tiles.
-                return new PreparedUpdate(update, List.of(dirtyRegion),
-                    dirtyRegion.getDataSize(), dirtyRegion.getDataSize());
+                return withRefresh(new PreparedUpdate(update, List.of(dirtyRegion),
+                    dirtyRegion.getDataSize(), dirtyRegion.getDataSize()));
             }
             List<MapTile.DirtyRegion> regions = de.erethon.mccinema.video.film.FilmPatchPlanner.plan(
                 mapData, update.tile().getLastSentData(), dirtyRegion,
                 bundleRegionLimit, Math.max(MAP_PACKET_OVERHEAD_BYTES, patchPacketOverheadBytes));
             int bytes = 0;
             for (MapTile.DirtyRegion region : regions) bytes += region.getDataSize();
-            return new PreparedUpdate(update, regions, bytes, dirtyRegion.getDataSize());
+            return withRefresh(new PreparedUpdate(update, regions, bytes, dirtyRegion.getDataSize()));
         }
         if (mapData == null || mapData.length != MapTile.TOTAL_PIXELS) {
             return new PreparedUpdate(update, List.of(dirtyRegion), dirtyRegion.getDataSize(), dirtyRegion.getDataSize());
@@ -699,6 +705,20 @@ public class PacketDispatcher {
         }
 
         return new PreparedUpdate(update, splitRegions, splitPayload, dirtyRegion.getDataSize());
+    }
+
+    private static PreparedUpdate withRefresh(PreparedUpdate plan) {
+        MapTile.DirtyRegion refresh = plan.update().refreshRegion();
+        if (refresh == null) return plan;
+        for (MapTile.DirtyRegion region : plan.regions()) {
+            if (region.x() <= refresh.x() && region.y() <= refresh.y()
+                && region.x() + region.width() >= refresh.x() + refresh.width()
+                && region.y() + region.height() >= refresh.y() + refresh.height()) return plan;
+        }
+        List<MapTile.DirtyRegion> regions = new ArrayList<>(plan.regions());
+        regions.add(refresh);
+        return new PreparedUpdate(plan.update(), regions,
+            plan.totalDataSize() + refresh.getDataSize(), plan.boundingSize());
     }
 
     private void applySentRegions(MapTile tile, byte[] mapData, List<MapTile.DirtyRegion> regions) {
@@ -1155,7 +1175,11 @@ public class PacketDispatcher {
         return Math.max(min, Math.min(max, value));
     }
 
-    public record TileUpdate(MapTile tile, MapTile.DirtyRegion dirtyRegion, byte[] mapData) {
+    public record TileUpdate(MapTile tile, MapTile.DirtyRegion dirtyRegion, byte[] mapData,
+                             MapTile.DirtyRegion refreshRegion) {
+        public TileUpdate(MapTile tile, MapTile.DirtyRegion dirtyRegion, byte[] mapData) {
+            this(tile, dirtyRegion, mapData, null);
+        }
     }
 
     private record PreparedUpdate(TileUpdate update, List<MapTile.DirtyRegion> regions, int totalDataSize, int boundingSize) {
