@@ -668,9 +668,6 @@ public class VideoPlayer {
         framesSkipped.set(0);
         driftFramesDropped.set(0);
         consecutiveLateFrames = 0;
-        if (audioManager != null) {
-            audioManager.play(screen.getCenterLocation());
-        }
         if (liveStream) {
             startLiveDecoder();
         }
@@ -905,7 +902,6 @@ public class VideoPlayer {
                 lastFullscreenOutputSlot = Math.round(frameNumber * LIVE_TARGET_FRAME_RATE / frameRate);
             }
             performanceMetrics.recordPacketDispatch(System.nanoTime() - dispatchStart);
-
             framesProcessed.incrementAndGet();
             lastFrameTime = System.nanoTime();
             performanceMetrics.recordTotalFrame(lastFrameTime - frameStartTime);
@@ -1076,7 +1072,22 @@ public class VideoPlayer {
             }
             long dispatchEnd = System.nanoTime();
             performanceMetrics.recordPacketDispatch(dispatchEnd - dispatchStart);
-            framesProcessed.incrementAndGet();
+            if (framesProcessed.incrementAndGet() == 1) {
+                // The first frame may take much longer than one frame interval to
+                // decode and encode
+                playbackStartTime = System.nanoTime()
+                    - (long) (frameNum * 1_000_000_000.0 / frameRate);
+                lastDriftNanos = 0;
+                AudioManager startupAudio = audioManager;
+                if (startupAudio != null) {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (!disposed && state.get() == State.PLAYING
+                            && audioManager == startupAudio) {
+                            startupAudio.play(screen.getCenterLocation());
+                        }
+                    });
+                }
+            }
             lastFrameTime = System.nanoTime();
             performanceMetrics.recordTotalFrame(lastFrameTime - frameStartTime);
             updateDebugMetrics(frameStartTime);
