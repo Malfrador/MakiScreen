@@ -100,6 +100,16 @@ public class DownloadCommand {
             }
 
             @Override
+            public void onSubtitleStatus(String message) {
+                new BukkitRunnable() {
+                    @Override
+                    public void run() {
+                        sender.sendMessage(Component.text(message, NamedTextColor.GRAY));
+                    }
+                }.runTask(plugin);
+            }
+
+            @Override
             public void onComplete(File file) {
                 new BukkitRunnable() {
                     @Override

@@ -327,12 +327,17 @@ public class YoutubeDownloadManager {
         }
 
         JSONObject json = JSON.parseObject(jsonString);
+        JSONObject subtitles = json.getJSONObject("subtitles");
+        List<String> subtitleLanguages = subtitles == null ? List.of() : subtitles.keySet().stream()
+            .filter(language -> !language.equalsIgnoreCase("live_chat"))
+            .sorted(String.CASE_INSENSITIVE_ORDER).toList();
         return new VideoInfo(
             json.getString("id"),
             json.getString("title"),
             json.getString("uploader"),
             json.getIntValue("duration"),
-            useCookies
+            useCookies,
+            subtitleLanguages
         );
     }
 
@@ -446,6 +451,21 @@ public class YoutubeDownloadManager {
                         plugin.getLogger().warning("Download complete, but FPS conversion was skipped because ffmpeg is unavailable.");
                     }
 
+                    if (!videoInfo.subtitleLanguages.isEmpty()) {
+                        if (callback != null) callback.onSubtitleStatus(
+                            "Downloading " + videoInfo.subtitleLanguages.size() + " uploaded subtitle track(s)...");
+                        try {
+                            int count = downloadSubtitles(videoIdOrUrl, videoInfo.useCookies, outputFile, fileName);
+                            if (callback != null) callback.onSubtitleStatus(
+                                "Saved " + count + " subtitle track(s) to videos/subtitles.");
+                        } catch (Exception subtitleFailure) {
+                            plugin.getLogger().log(Level.WARNING,
+                                "Could not download subtitles for " + outputFile.getName(), subtitleFailure);
+                            if (callback != null) callback.onSubtitleStatus(
+                                "Some subtitles could not be downloaded; the video is ready.");
+                        }
+                    }
+
                     task.setState(DownloadState.COMPLETED);
                     task.setDownloadedFile(finalFile);
                     if (callback != null) {
@@ -471,6 +491,32 @@ public class YoutubeDownloadManager {
         });
 
         return task;
+    }
+
+    private int downloadSubtitles(String source, boolean useCookies, File videoFile, String baseName)
+        throws Exception {
+        List<String> arguments = new ArrayList<>();
+        File subtitleDirectory = new File(videosDirectory, "subtitles");
+        Files.createDirectories(subtitleDirectory.toPath());
+        String ffmpegLocation = ffmpegProvider.location();
+        if (ffmpegLocation != null) {
+            arguments.addAll(List.of("--ffmpeg-location", ffmpegLocation));
+        }
+        arguments.addAll(List.of("--skip-download", "--write-subs", "--no-write-auto-subs",
+            "--sub-langs", "all,-live_chat", "--sub-format", "srt/vtt/best",
+            "--convert-subs", "srt", "-o", videoFile.getAbsolutePath(),
+            "-o", "subtitle:" + new File(subtitleDirectory, baseName + ".%(ext)s").getAbsolutePath(),
+            "--no-playlist", source));
+        ExternalProcess.Result result = executeYtDlp(arguments, Duration.ofMinutes(10), useCookies);
+        if (!result.successful()) throw YtDlpException.fromProcess(result, useCookies);
+        String prefix = baseName + ".";
+        File[] sidecars = subtitleDirectory.listFiles((directory, name) ->
+            name.regionMatches(true, 0, prefix, 0, prefix.length())
+                && name.toLowerCase(Locale.ROOT).endsWith(".srt"));
+        int count = sidecars == null ? 0 : (int) Arrays.stream(sidecars)
+            .filter(file -> file.isFile() && file.length() > 0).count();
+        if (count == 0) throw new IOException("yt-dlp did not create any playable SRT subtitles");
+        return count;
     }
 
     /**
@@ -718,14 +764,17 @@ public class YoutubeDownloadManager {
         public final String title;
         public final String uploader;
         public final int duration;
+        public final List<String> subtitleLanguages;
         private final boolean useCookies;
 
-        public VideoInfo(String id, String title, String uploader, int duration, boolean useCookies) {
+        public VideoInfo(String id, String title, String uploader, int duration, boolean useCookies,
+                         List<String> subtitleLanguages) {
             this.id = id;
             this.title = title;
             this.uploader = uploader;
             this.duration = duration;
             this.useCookies = useCookies;
+            this.subtitleLanguages = List.copyOf(subtitleLanguages);
         }
     }
 }

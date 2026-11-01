@@ -17,6 +17,9 @@ public interface DownloadProgressCallback {
     default void onConversionStart(String message) {
     }
 
+    default void onSubtitleStatus(String message) {
+    }
+
     /**
      * Called when download completes successfully
      * @param file The downloaded file

@@ -4,6 +4,7 @@ import de.erethon.mccinema.MCCinema;
 import de.erethon.mccinema.download.YoutubeDownloadManager.MediaDetails;
 import de.erethon.mccinema.screen.Screen;
 import de.erethon.mccinema.video.DcpComposition;
+import de.erethon.mccinema.video.SubtitleSidecars;
 import de.erethon.mccinema.video.VideoFileTypes;
 import de.erethon.mccinema.video.VideoPlayer;
 import net.kyori.adventure.text.Component;
@@ -158,20 +159,9 @@ public class ListCommand {
 
     private static List<String> sidecarLanguages(File file) {
         if (file.isDirectory()) return List.of();
-        String name = file.getName();
-        int dot = name.lastIndexOf('.');
-        String prefix = (dot > 0 ? name.substring(0, dot) : name) + ".";
-        File[] sidecars = file.getParentFile().listFiles((directory, candidate) ->
-            candidate.toLowerCase(Locale.ROOT).startsWith(prefix.toLowerCase(Locale.ROOT))
-                && candidate.toLowerCase(Locale.ROOT).endsWith(".srt"));
-        if (sidecars == null) return List.of();
-        Arrays.sort(sidecars, Comparator.comparing(File::getName));
         List<String> languages = new ArrayList<>();
-        for (File sidecar : sidecars) {
-            if (!sidecar.isFile() || sidecar.length() == 0) continue;
-            String suffix = sidecar.getName().substring(prefix.length(), sidecar.getName().length() - 4);
-            languages.add(suffix.isBlank() ? "default" : suffix.toLowerCase(Locale.ROOT));
-        }
+        for (File sidecar : SubtitleSidecars.find(file))
+            languages.add(SubtitleSidecars.language(file, sidecar));
         return languages;
     }
 

@@ -590,12 +590,22 @@ public class VideoPlayer {
             return;
         }
 
-        double fitScale = Math.min(
+        double containScale = Math.min(
             (double) targetWidth / sourceWidth,
             (double) targetHeight / sourceHeight
-        ) * videoTransform.zoom();
-        if (!frameProcessor.isExperimentalFilm() || !videoTransform.isDefault()) {
-            fitScale = Math.min(1.0, fitScale);
+        );
+        double fitScale = containScale * videoTransform.zoom();
+        if (frameProcessor.isExperimentalFilm()) {
+            // Bound the decoded frame size for unusually large zoom values.
+            double maxScale = Math.sqrt(20_000_000.0 / ((double) sourceWidth * sourceHeight));
+            fitScale = Math.min(fitScale, maxScale);
+            frameProcessor.setFilmNativeZoom(fitScale / containScale);
+        } else {
+            // Small sources retain palette-space upscaling; larger zoomed sources
+            // can be resized before Java receives and dithers each frame.
+            if (containScale > 1.0) fitScale = Math.min(1.0, fitScale);
+            double maxPixels = Math.max(20_000_000.0, (double) sourceWidth * sourceHeight);
+            fitScale = Math.min(fitScale, Math.sqrt(maxPixels / ((double) sourceWidth * sourceHeight)));
         }
         if (Math.abs(fitScale - 1.0) < 0.000001) {
             return;
@@ -605,23 +615,11 @@ public class VideoPlayer {
         int decodeHeight = Math.max(1, (int) Math.round(sourceHeight * fitScale));
         decoder.setImageWidth(decodeWidth);
         decoder.setImageHeight(decodeHeight);
-        decoder.setImageScalingFlags(imageScalingFlags());
+        decoder.setImageScalingFlags(org.bytedeco.ffmpeg.global.swscale.SWS_BILINEAR);
 
         plugin.getLogger().info("Fitting video during native conversion from " +
             sourceWidth + "x" + sourceHeight + " to " + decodeWidth + "x" + decodeHeight +
             " for screen " + screen.getName());
-    }
-
-    public void refreshImageScalingQuality() {
-        FFmpegFrameGrabber decoder = grabber;
-        if (decoder != null) decoder.setImageScalingFlags(imageScalingFlags());
-    }
-
-    private int imageScalingFlags() {
-        return frameProcessor.isFilmHighPrecision()
-            ? org.bytedeco.ffmpeg.global.swscale.SWS_BICUBIC
-                | org.bytedeco.ffmpeg.global.swscale.SWS_ACCURATE_RND
-            : org.bytedeco.ffmpeg.global.swscale.SWS_BILINEAR;
     }
 
     public void play() {
