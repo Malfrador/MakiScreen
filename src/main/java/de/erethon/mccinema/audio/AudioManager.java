@@ -32,6 +32,7 @@ public class AudioManager {
 
     public static final int DEFAULT_CHUNK_DURATION_MS = 10000; // 10 seconds per chunk by default
     public static final String SOUND_NAMESPACE = "mcc";
+    private static final long MAX_PRELOADED_AUDIO_BYTES = 128L * 1024 * 1024;
 
     private final MCCinema plugin;
     private final Screen screen;
@@ -173,6 +174,9 @@ public class AudioManager {
             soundsJson.getParentFile().mkdirs();
 
             StringBuilder json = new StringBuilder("{\n");
+            // Preload shorter videos
+            long decodedBytes = totalDurationMs * 96L * (positionalAudio ? 2 : 4);
+            boolean preloadChunks = decodedBytes <= MAX_PRELOADED_AUDIO_BYTES;
             for (int i = 0; i < chunks.size(); i++) {
                 AudioChunk chunk = chunks.get(i);
                 String soundName = videoId + ".chunk_" + chunk.index();
@@ -182,8 +186,8 @@ public class AudioManager {
                 json.append("      {\n");
                 json.append("        \"name\": \"").append(SOUND_NAMESPACE).append(":")
                     .append(videoId).append("/chunk_").append(chunk.index()).append("\",\n");
-                // Preloading every chunk of a long video stalls resource reloads.
-                json.append("        \"preload\": ").append(chunk.index() == 0).append(",\n");
+                json.append("        \"preload\": ")
+                    .append(preloadChunks || chunk.index() == 0).append(",\n");
                 json.append("        \"stream\": false\n");
                 json.append("      }\n");
                 json.append("    ]\n");

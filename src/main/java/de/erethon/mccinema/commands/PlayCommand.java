@@ -9,7 +9,7 @@ import de.erethon.mccinema.screen.Screen;
 import de.erethon.mccinema.video.FrameProcessor;
 import de.erethon.mccinema.video.DcpComposition;
 import de.erethon.mccinema.video.SubtitleCatalog;
-import de.erethon.mccinema.video.SubtitleSidecars;
+import de.erethon.mccinema.video.SubtitleFiles;
 import de.erethon.mccinema.video.SubtitleTrack;
 import de.erethon.mccinema.video.VideoPlayer;
 import net.kyori.adventure.bossbar.BossBar;
@@ -350,8 +350,8 @@ public class PlayCommand {
 
     private SubtitleCatalog loadVideoSubtitles(File videoFile) {
         java.util.Map<String, SubtitleTrack> tracks = new java.util.LinkedHashMap<>();
-        for (File sidecar : SubtitleSidecars.find(videoFile)) {
-            String label = SubtitleSidecars.language(videoFile, sidecar);
+        for (File sidecar : SubtitleFiles.find(videoFile)) {
+            String label = SubtitleFiles.language(videoFile, sidecar);
             try {
                 SubtitleTrack track = SubtitleTrack.fromSrt(sidecar);
                 if (!track.isEmpty()) tracks.putIfAbsent(label, track);

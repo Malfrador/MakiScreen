@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 final class AudioExtractor {
 
-    private static final String CACHE_FORMAT = "pcm-wav-v2-vorbis-padding";
+    private static final String CACHE_FORMAT = "pcm-wav-v3-exact-vorbis-granules";
     private static final int VORBIS_FRAME_SAMPLES = 1024;
 
     enum Stage {
@@ -358,6 +358,7 @@ final class AudioExtractor {
             float[][] encoderSamples = padForVorbisEncoder(samples, sampleCount, channels);
             writeWavFromSamples(wavFile, encoderSamples, sampleRate, channels);
             convertWavToOgg(wavFile, outputFile, sampleRate, channels);
+            OggGranuleTrimmer.trim(outputFile.toPath(), sampleCount);
             complete = true;
         } finally {
             Files.deleteIfExists(wavFile.toPath());

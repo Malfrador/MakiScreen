@@ -4,7 +4,7 @@ import de.erethon.mccinema.MCCinema;
 import de.erethon.mccinema.download.YoutubeDownloadManager.MediaDetails;
 import de.erethon.mccinema.screen.Screen;
 import de.erethon.mccinema.video.DcpComposition;
-import de.erethon.mccinema.video.SubtitleSidecars;
+import de.erethon.mccinema.video.SubtitleFiles;
 import de.erethon.mccinema.video.VideoFileTypes;
 import de.erethon.mccinema.video.VideoPlayer;
 import net.kyori.adventure.text.Component;
@@ -160,8 +160,8 @@ public class ListCommand {
     private static List<String> sidecarLanguages(File file) {
         if (file.isDirectory()) return List.of();
         List<String> languages = new ArrayList<>();
-        for (File sidecar : SubtitleSidecars.find(file))
-            languages.add(SubtitleSidecars.language(file, sidecar));
+        for (File sidecar : SubtitleFiles.find(file))
+            languages.add(SubtitleFiles.language(file, sidecar));
         return languages;
     }
 
