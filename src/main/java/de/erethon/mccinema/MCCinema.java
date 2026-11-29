@@ -123,7 +123,16 @@ public final class MCCinema extends EPlugin implements Listener {
             logger.info("Resource pack hosting is disabled in config");
         }
 
-        getServer().getPluginManager().registerEvents(this, this);
+        // Register the join handler on a separate listener: registerEvents(this) reflects over all public
+        // methods of the main class, including the ones inherited from EPlugin (e.g. getMetrics() returning the
+        // relocated bStats Metrics class, which is not in the jar). That throws NoClassDefFoundError and the
+        // join listener is never registered.
+        getServer().getPluginManager().registerEvents(new Listener() {
+            @EventHandler
+            public void onJoin(PlayerJoinEvent event) {
+                onPlayerJoin(event);
+            }
+        }, this);
         resourcePackListener = new ResourcePackListener(this);
         getServer().getPluginManager().registerEvents(resourcePackListener, this);
         filmResourcePack = new de.erethon.mccinema.video.film.FilmResourcePack(this);
@@ -164,7 +173,6 @@ public final class MCCinema extends EPlugin implements Listener {
         logger.info("MCCinema disabled!");
     }
 
-    @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         recoverFullscreenCamera(event.getPlayer());
         resendAudioPacksAfterJoin(event.getPlayer());
