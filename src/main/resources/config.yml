@@ -19,6 +19,13 @@ youtube:
     # Failed updates keep using the last verified working version. 0 disables refreshes.
     update-interval-days: 7
 
+    # Optional path to your own ffmpeg executable (or the folder containing it).
+    # Leave empty to use the bundled ffmpeg, then ffmpeg from PATH.
+    # Useful on headless hosts where the bundled build is missing system
+    # libraries (e.g. libxcb-shm.so.0): download a static ffmpeg build and
+    # point this at it. ffprobe is expected next to it. Requires a restart.
+    ffmpeg-path: ""
+
   # Optional authentication is read from youtube_cookies.txt in the plugin directory.
   # Public media is always tried anonymously first. Cookies are only used when the
   # provider explicitly requires authentication and the file passes format validation.

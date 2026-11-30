@@ -23,6 +23,33 @@ final class FfmpegProvider {
     void detect() {
         String platform = Loader.getPlatform();
         String executableName = platform.startsWith("windows") ? "ffmpeg.exe" : "ffmpeg";
+
+        String configured = plugin.getConfig().getString("youtube.tools.ffmpeg-path", "");
+        if (configured != null && !configured.isBlank()) {
+            File custom = new File(configured.strip());
+            if (custom.isDirectory()) {
+                custom = new File(custom, executableName);
+            }
+            try {
+                ExternalProcess.Result result = ExternalProcess.run(
+                    List.of(custom.getAbsolutePath(), "-version"), Duration.ofSeconds(10)
+                );
+                if (result.successful()) {
+                    executable = custom.getAbsolutePath();
+                    location = custom.getParentFile() == null ? null : custom.getParentFile().getAbsolutePath();
+                    environment = Map.of();
+                    plugin.getLogger().info("Using configured ffmpeg executable: " + executable);
+                    return;
+                }
+                plugin.getLogger().warning("Configured ffmpeg (youtube.tools.ffmpeg-path) failed its health check: "
+                    + firstLine(result.output()));
+            } catch (Exception error) {
+                plugin.getLogger().warning("Configured ffmpeg (youtube.tools.ffmpeg-path) could not be started: "
+                    + concise(error));
+            }
+            plugin.getLogger().warning("Falling back to the bundled ffmpeg.");
+        }
+
         try {
             File[] resources = Loader.cacheResources("org/bytedeco/ffmpeg/" + platform + "/");
             File bundled = findExecutable(resources, executableName);
@@ -41,7 +68,13 @@ final class FfmpegProvider {
                     plugin.getLogger().info("Using bundled JavaCV ffmpeg executable");
                     return;
                 }
-                plugin.getLogger().warning("Bundled ffmpeg health check failed: " + firstLine(result.output()));
+                String failure = firstLine(result.output());
+                plugin.getLogger().warning("Bundled ffmpeg health check failed: " + failure);
+                if (failure.contains("error while loading shared libraries")) {
+                    plugin.getLogger().warning("The bundled ffmpeg needs system libraries that are missing on this host "
+                        + "(common in headless containers). Install them, or download a static ffmpeg build and set "
+                        + "youtube.tools.ffmpeg-path in config.yml.");
+                }
             }
         } catch (Throwable error) {
             plugin.getLogger().warning("Could not prepare bundled ffmpeg: " + concise(error));
@@ -64,7 +97,8 @@ final class FfmpegProvider {
         executable = null;
         location = null;
         environment = Map.of();
-        plugin.getLogger().warning("No executable ffmpeg installation is available; merging and FPS conversion will use fallbacks.");
+        plugin.getLogger().warning("No executable ffmpeg installation is available; merging and FPS conversion "
+            + "will use fallbacks. Set youtube.tools.ffmpeg-path in config.yml to use your own ffmpeg build.");
     }
 
     private File findExecutable(File[] resources, String name) {
