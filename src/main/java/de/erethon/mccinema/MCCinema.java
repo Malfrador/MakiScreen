@@ -15,8 +15,6 @@ import de.erethon.bedrock.plugin.EPluginSettings;
 import de.erethon.mccinema.video.film.FilmResourcePack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bytedeco.ffmpeg.global.avutil;
@@ -31,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 
-public final class MCCinema extends EPlugin implements Listener {
+public final class MCCinema extends EPlugin {
 
     private final Logger logger = getLogger();
     private static MCCinema instance;
@@ -123,16 +121,8 @@ public final class MCCinema extends EPlugin implements Listener {
             logger.info("Resource pack hosting is disabled in config");
         }
 
-        // Register the join handler on a separate listener: registerEvents(this) reflects over all public
-        // methods of the main class, including the ones inherited from EPlugin (e.g. getMetrics() returning the
-        // relocated bStats Metrics class, which is not in the jar). That throws NoClassDefFoundError and the
-        // join listener is never registered.
-        getServer().getPluginManager().registerEvents(new Listener() {
-            @EventHandler
-            public void onJoin(PlayerJoinEvent event) {
-                onPlayerJoin(event);
-            }
-        }, this);
+        // Don't register the main class itself as a listener, see PlayerJoinListener for why.
+        getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         resourcePackListener = new ResourcePackListener(this);
         getServer().getPluginManager().registerEvents(resourcePackListener, this);
         filmResourcePack = new de.erethon.mccinema.video.film.FilmResourcePack(this);
