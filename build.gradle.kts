@@ -26,6 +26,15 @@ version = "2.5.2"
 val javacvVersion = "1.5.10"
 val ffmpegVersion = "6.1.1-$javacvVersion"
 
+// Native platforms bundled into the fat jar (./gradlew fatJar), e.g. -PfatPlatforms=linux-x86_64,linux-arm64
+val fatPlatforms = (findProperty("fatPlatforms") as String? ?: "linux-x86_64,windows-x86_64")
+    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+// JavaCV/FFmpeg jars bundled into the fat jar for servers without internet access.
+val bundledMedia: Configuration by configurations.creating {
+    isTransitive = false
+}
+
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
 }
@@ -42,6 +51,14 @@ dependencies {
     compileOnly("org.bytedeco:javacpp:$javacvVersion") { isTransitive = false }
     //  yt-dlp output parsing
     implementation("com.alibaba:fastjson:1.2.83")
+
+    bundledMedia("org.bytedeco:javacv:$javacvVersion")
+    bundledMedia("org.bytedeco:javacpp:$javacvVersion")
+    bundledMedia("org.bytedeco:ffmpeg:$ffmpegVersion")
+    fatPlatforms.forEach { platform ->
+        bundledMedia("org.bytedeco:javacpp:$javacvVersion:$platform")
+        bundledMedia("org.bytedeco:ffmpeg:$ffmpegVersion:$platform")
+    }
 }
 
 paperweight {
@@ -86,6 +103,20 @@ tasks {
 
         relocate("de.erethon.bedrock", "de.erethon.mccinema.bedrock")
         mergeServiceFiles()
+    }
+
+    // Same as shadowJar, plus JavaCV/FFmpeg and the natives for fatPlatforms. MCCinemaLoader detects what is
+    // bundled and only downloads what is missing (e.g. natives for a platform that isn't included).
+    register<Jar>("fatJar") {
+        group = "build"
+        description = "Builds a jar that bundles JavaCV/FFmpeg for: " + fatPlatforms.joinToString()
+        archiveClassifier.set("fat")
+        dependsOn(shadowJar)
+        from(shadowJar.flatMap { it.archiveFile }.map { zipTree(it) })
+        from(bundledMedia.elements.map { jars -> jars.map { zipTree(it) } }) {
+            exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "**/module-info.class")
+        }
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
 
     paper {

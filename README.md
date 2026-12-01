@@ -13,7 +13,7 @@ Paper plugin to play back video (and audio) in-game without the use of clientsid
     * Interframe compression, downsampling, dirty region detection and more
 
 ## Installation
-Drop the jar into your Paper server's `plugins` folder. On the first start, Paper downloads the FFmpeg/JavaCV libraries for your platform (about 25 MB, from Paper's Maven Central mirror) into the server's `libraries` folder, so the server needs internet access once. Supported platforms: Linux x86_64/arm64/ppc64le, Windows x86_64 and macOS x86_64/arm64.
+Drop the jar into your Paper server's `plugins` folder. On the first start, Paper downloads the FFmpeg/JavaCV libraries for your platform (about 25 MB, from Paper's Maven Central mirror) into the server's `libraries` folder, so the server needs internet access once. For servers without internet access, use the `-fat` jar, which bundles these libraries for Linux and Windows x86_64 (build it with `./gradlew fatJar`, optionally with `-PfatPlatforms=linux-x86_64,linux-arm64,...`). Supported platforms: Linux x86_64/arm64/ppc64le, Windows x86_64 and macOS x86_64/arm64.
 
 ## Basic usage
 _All commands have helpful tab-completion available_

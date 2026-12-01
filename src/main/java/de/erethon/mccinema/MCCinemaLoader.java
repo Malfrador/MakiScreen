@@ -38,22 +38,39 @@ public final class MCCinemaLoader implements PluginLoader {
         resolver.addRepository(new RemoteRepository.Builder(
             "central", "default", MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR
         ).build());
+        boolean needed = false;
 
-        add(resolver, "javacv", javacv, null);
-        add(resolver, "javacpp", javacv, null);
-        add(resolver, "ffmpeg", ffmpeg, null);
+        // The fat jar (./gradlew fatJar) bundles some or all of these; only download what is missing.
+        if (!bundled("org/bytedeco/javacv/FFmpegFrameGrabber.class")) {
+            add(resolver, "javacv", javacv, null);
+            add(resolver, "javacpp", javacv, null);
+            add(resolver, "ffmpeg", ffmpeg, null);
+            needed = true;
+        }
 
         String platform = nativePlatform();
-        if (platform != null) {
-            add(resolver, "javacpp", javacv, platform);
-            add(resolver, "ffmpeg", ffmpeg, platform);
-        } else {
+        if (platform == null) {
             classpathBuilder.getContext().getLogger().warn(
                 "No FFmpeg natives are available for {} / {}; video decoding will not work on this platform.",
                 System.getProperty("os.name"), System.getProperty("os.arch"));
+        } else {
+            if (!bundled("org/bytedeco/javacpp/" + platform + "/")) {
+                add(resolver, "javacpp", javacv, platform);
+                needed = true;
+            }
+            if (!bundled("org/bytedeco/ffmpeg/" + platform + "/")) {
+                add(resolver, "ffmpeg", ffmpeg, platform);
+                needed = true;
+            }
         }
 
-        classpathBuilder.addLibrary(resolver);
+        if (needed) {
+            classpathBuilder.addLibrary(resolver);
+        }
+    }
+
+    private boolean bundled(String resource) {
+        return getClass().getClassLoader().getResource(resource) != null;
     }
 
     private static void add(MavenLibraryResolver resolver, String artifact, String version, String classifier) {
