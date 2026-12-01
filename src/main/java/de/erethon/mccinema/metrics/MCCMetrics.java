@@ -8,9 +8,6 @@ import org.bstats.charts.AdvancedPie;
 import org.bstats.charts.SimplePie;
 import org.bstats.charts.SingleLineChart;
 
-import java.io.File;
-import java.net.URISyntaxException;
-import java.security.CodeSource;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -34,6 +31,8 @@ public final class MCCMetrics {
     private final AtomicInteger downloads = new AtomicInteger();
     private final Map<String, AtomicInteger> playbackSources = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> playbackModes = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> playbackFilm = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> playbackFullscreen = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> playbackAudio = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> playbackVideoResolutions = new ConcurrentHashMap<>();
 
@@ -52,8 +51,6 @@ public final class MCCMetrics {
             screen -> screen.getAspectRatio().getDisplayName())));
         metrics.addCustomChart(new SimplePie("dithering_mode", () ->
             plugin.getConfig().getString("dithering.mode", "FLOYD_STEINBERG_REDUCED")));
-        metrics.addCustomChart(new SimplePie("patch_strategy", () ->
-            plugin.getConfig().getString("performance.bandwidth.patching.strategy", "MULTI_REGION")));
         metrics.addCustomChart(new SimplePie("resource_pack_mode", () ->
             plugin.getConfig().getBoolean("resourcepack.enabled", true)
                 ? plugin.getConfig().getString("resourcepack.mode", "MCPACKS") : "Disabled"));
@@ -68,7 +65,6 @@ public final class MCCMetrics {
             return plugin.getConfig().getString("youtube.tools.yt-dlp-channel", "stable").toLowerCase(java.util.Locale.ROOT);
         }));
         metrics.addCustomChart(new SimplePie("javascript_runtime", this::javaScriptRuntime));
-        metrics.addCustomChart(new SimplePie("jar_type", this::jarType));
 
         // Usage since the last submission
         metrics.addCustomChart(new SingleLineChart("playbacks", () -> playbacks.getAndSet(0)));
@@ -76,6 +72,8 @@ public final class MCCMetrics {
         metrics.addCustomChart(new SingleLineChart("downloads", () -> downloads.getAndSet(0)));
         metrics.addCustomChart(new AdvancedPie("playback_source", () -> drain(playbackSources)));
         metrics.addCustomChart(new AdvancedPie("playback_mode", () -> drain(playbackModes)));
+        metrics.addCustomChart(new AdvancedPie("playback_film", () -> drain(playbackFilm)));
+        metrics.addCustomChart(new AdvancedPie("playback_fullscreen", () -> drain(playbackFullscreen)));
         metrics.addCustomChart(new AdvancedPie("playback_audio", () -> drain(playbackAudio)));
         metrics.addCustomChart(new AdvancedPie("playback_video_resolution", () -> drain(playbackVideoResolutions)));
     }
@@ -87,6 +85,8 @@ public final class MCCMetrics {
         increment(playbackSources, liveStream ? "Livestream" : dcp ? "DCP" : "Video file");
         String mode = film ? (fullscreen ? "Fullscreen film" : "Film") : (fullscreen ? "Fullscreen maps" : "Maps");
         increment(playbackModes, mode);
+        increment(playbackFilm, film ? "Experimental film" : "Dithered maps");
+        increment(playbackFullscreen, fullscreen ? "Fullscreen" : "In-world screen");
         increment(playbackAudio, audio ? "With audio" : "Without audio");
         if (videoHeight > 0) {
             increment(playbackVideoResolutions, resolutionClass(videoHeight));
@@ -114,18 +114,6 @@ public final class MCCMetrics {
         if (version.startsWith("Deno")) return "Deno";
         if (version.startsWith("Node")) return "Node.js";
         return "Other";
-    }
-
-    /** "Fat" if JavaCV is bundled in the plugin jar, "Slim" if Paper downloaded it at startup. */
-    private String jarType() {
-        try {
-            CodeSource source = org.bytedeco.javacv.FFmpegFrameGrabber.class.getProtectionDomain().getCodeSource();
-            File plugin = new File(MCCMetrics.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            if (source == null) return null;
-            return new File(source.getLocation().toURI()).equals(plugin) ? "Fat" : "Slim";
-        } catch (URISyntaxException | RuntimeException | LinkageError e) {
-            return null;
-        }
     }
 
     private Collection<Screen> screens() {
