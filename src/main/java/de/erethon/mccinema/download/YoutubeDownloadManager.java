@@ -413,6 +413,7 @@ public class YoutubeDownloadManager {
      */
     public DownloadTask downloadVideo(String rawSource, String customName, boolean convertToFps, DownloadProgressCallback callback) {
         String videoIdOrUrl = normalizeSource(rawSource);
+        plugin.getMetrics().recordDownload();
         UUID downloadId = UUID.randomUUID();
         DownloadTask task = new DownloadTask(downloadId, videoIdOrUrl, customName, callback);
         activeDownloads.put(downloadId, task);
@@ -729,6 +730,11 @@ public class YoutubeDownloadManager {
             sanitized = sanitized.substring(0, 200);
         }
         return sanitized;
+    }
+
+    /** Where the ffmpeg in use comes from, or null if detection has not run yet. */
+    public String ffmpegSource() {
+        return ffmpegDetectionComplete ? ffmpegProvider.source() : null;
     }
 
     public boolean isReady() {

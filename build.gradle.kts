@@ -49,6 +49,8 @@ dependencies {
     compileOnly("org.bytedeco:javacpp:$javacvVersion") { isTransitive = false }
     //  yt-dlp output parsing
     implementation("com.alibaba:fastjson:1.2.83")
+    // Metrics (https://bstats.org/plugin/bukkit/MCCinema/35814)
+    implementation("org.bstats:bstats-bukkit:3.2.1")
 
     bundledMedia("org.bytedeco:javacv:$javacvVersion")
     bundledMedia("org.bytedeco:javacpp:$javacvVersion")
@@ -96,7 +98,10 @@ tasks {
 
         dependencies {
             include(dependency("com.alibaba:fastjson:.*"))
+            include(dependency("org.bstats:.*"))
         }
+
+        relocate("org.bstats", "de.erethon.mccinema.bstats")
 
         mergeServiceFiles()
     }

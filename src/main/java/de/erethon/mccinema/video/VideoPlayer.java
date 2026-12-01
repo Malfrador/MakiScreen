@@ -670,6 +670,10 @@ public class VideoPlayer {
             startLiveDecoder();
         }
         scheduleNextFrame(-1);
+        FFmpegFrameGrabber currentGrabber = grabber;
+        plugin.getMetrics().recordPlayback(liveStream, videoFile != null && DcpComposition.isDcp(videoFile),
+            frameProcessor.isExperimentalFilm(), fullscreenPlayback, audioManager != null,
+            currentGrabber == null ? 0 : currentGrabber.getImageHeight());
         plugin.getLogger().info("Started playback of " + sourceName);
     }
 

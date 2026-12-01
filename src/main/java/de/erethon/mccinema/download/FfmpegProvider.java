@@ -15,6 +15,7 @@ final class FfmpegProvider {
     private String executable;
     private String location;
     private Map<String, String> environment = Map.of();
+    private String source = "None";
 
     private final File managedExecutable;
 
@@ -40,6 +41,7 @@ final class FfmpegProvider {
             String failure = healthCheck(custom);
             if (failure == null) {
                 use(custom);
+                source = "Configured path";
                 plugin.getLogger().info("Using configured ffmpeg executable: " + executable);
                 return;
             }
@@ -50,6 +52,7 @@ final class FfmpegProvider {
             String failure = healthCheck(managedExecutable);
             if (failure == null) {
                 use(managedExecutable);
+                source = "Downloaded static build";
                 plugin.getLogger().info("Using downloaded static ffmpeg executable");
                 return;
             }
@@ -71,6 +74,7 @@ final class FfmpegProvider {
                     executable = bundled.getAbsolutePath();
                     location = bundled.getParentFile().getAbsolutePath();
                     environment = nativeEnvironment;
+                    source = "Bundled";
                     plugin.getLogger().info("Using bundled JavaCV ffmpeg executable");
                     return;
                 }
@@ -94,6 +98,7 @@ final class FfmpegProvider {
                 executable = executableName;
                 location = null;
                 environment = Map.of();
+                source = "System PATH";
                 plugin.getLogger().info("Using ffmpeg from PATH");
                 return;
             }
@@ -103,6 +108,11 @@ final class FfmpegProvider {
         executable = null;
         location = null;
         environment = Map.of();
+        source = "None";
+    }
+
+    String source() {
+        return source;
     }
 
     /** Returns null if the executable runs, otherwise a short failure description. */

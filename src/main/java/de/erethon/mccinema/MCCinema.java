@@ -3,6 +3,7 @@ package de.erethon.mccinema;
 import de.erethon.mccinema.commands.MCCCommandBrigadier;
 import de.erethon.mccinema.audio.AudioManager;
 import de.erethon.mccinema.dither.DitherLookupUtil;
+import de.erethon.mccinema.metrics.MCCMetrics;
 import de.erethon.mccinema.download.YoutubeDownloadManager;
 import de.erethon.mccinema.resourcepack.ResourcePackManager;
 import de.erethon.mccinema.resourcepack.ResourcePackManager.HostedResourcePack;
@@ -40,6 +41,7 @@ public final class MCCinema extends JavaPlugin {
     private SubtitleSettingsManager subtitleSettingsManager;
     private VideoTransformEditor videoTransformEditor;
     private final Map<UUID, VideoPlayer> videoPlayers = new ConcurrentHashMap<>();
+    private final MCCMetrics metrics = new MCCMetrics(this);
 
     public MCCinema() {
         instance = this;
@@ -126,6 +128,7 @@ public final class MCCinema extends JavaPlugin {
         getServer().getPluginManager().registerEvents(videoTransformEditor, this);
         logger.info("MCCinema enabled!");
         logger.info("  Screens loaded: " + screenManager.getAllScreens().size());
+        metrics.start();
     }
 
     private void configureFfmpegLogging() {
@@ -269,6 +272,18 @@ public final class MCCinema extends JavaPlugin {
 
     public VideoPlayer getVideoPlayer(Screen screen) {
         return videoPlayers.get(screen.getId());
+    }
+
+    public int getActivePlaybackCount() {
+        int count = 0;
+        for (VideoPlayer player : videoPlayers.values()) {
+            if (player.getState() == VideoPlayer.State.PLAYING) count++;
+        }
+        return count;
+    }
+
+    public MCCMetrics getMetrics() {
+        return metrics;
     }
 
     public ResourcePackListener getResourcePackListener() {
