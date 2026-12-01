@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -38,6 +39,23 @@ final class MediaToolchain {
     private static final Pattern YT_DLP_VERSION = Pattern.compile("^\\d{4}[.-]\\d{1,2}[.-]\\d{1,2}.*$");
     private static final Pattern VERSION_NUMBER = Pattern.compile("(?:v|deno\\s+)?(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
     private static final Pattern SHA256 = Pattern.compile("(?i)(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])");
+    // Fully static ffmpeg builds (johnvansickle builds repackaged as single gzipped binaries). They have no
+    // dependencies on system libraries, so they also work in minimal/headless containers and on musl.
+    // The release is pinned and every asset is checked against the SHA-256 recorded here.
+    private static final String STATIC_FFMPEG_BASE_URL =
+        "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/";
+    private static final Map<String, String> STATIC_FFMPEG_SHA256 = Map.ofEntries(
+        Map.entry("ffmpeg-linux-x64.gz", "bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa"),
+        Map.entry("ffprobe-linux-x64.gz", "25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067"),
+        Map.entry("ffmpeg-linux-arm64.gz", "754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0"),
+        Map.entry("ffprobe-linux-arm64.gz", "2ab6aba60ee84412dff9188720703376cb4e7aaf7e0b5e43aa8249f2acae5bf8"),
+        Map.entry("ffmpeg-darwin-x64.gz", "929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106"),
+        Map.entry("ffprobe-darwin-x64.gz", "d4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186"),
+        Map.entry("ffmpeg-darwin-arm64.gz", "8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa"),
+        Map.entry("ffprobe-darwin-arm64.gz", "d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be"),
+        Map.entry("ffmpeg-win32-x64.gz", "8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77"),
+        Map.entry("ffprobe-win32-x64.gz", "f309e6223ad89d2fe54bccd420a7709b66fd27540674e92309578ed491a43c8d")
+    );
     private static final Set<PosixFilePermission> PRIVATE_EXECUTABLE = Set.of(
         PosixFilePermission.OWNER_READ,
         PosixFilePermission.OWNER_WRITE,
@@ -283,6 +301,56 @@ final class MediaToolchain {
             }
             replace(extracted, denoExecutable);
             makeExecutable(denoExecutable);
+        } finally {
+            Files.deleteIfExists(archive);
+            Files.deleteIfExists(extracted);
+        }
+    }
+
+    Path managedFfmpeg() {
+        return toolsDirectory.resolve(platform.windows ? "ffmpeg.exe" : "ffmpeg");
+    }
+
+    Path managedFfprobe() {
+        return toolsDirectory.resolve(platform.windows ? "ffprobe.exe" : "ffprobe");
+    }
+
+    /** Downloads, verifies and installs a static ffmpeg and ffprobe build into the tools directory. */
+    void installStaticFfmpeg() throws Exception {
+        String suffix = platform.staticFfmpegSuffix();
+        if (suffix == null) {
+            throw new IOException("No static ffmpeg build is available for this platform");
+        }
+        Files.createDirectories(toolsDirectory);
+        installGzippedExecutable("ffmpeg-" + suffix + ".gz", managedFfmpeg());
+        installGzippedExecutable("ffprobe-" + suffix + ".gz", managedFfprobe());
+    }
+
+    private void installGzippedExecutable(String asset, Path target) throws Exception {
+        String expectedSha256 = STATIC_FFMPEG_SHA256.get(asset);
+        if (expectedSha256 == null) {
+            throw new IOException("No pinned checksum for " + asset);
+        }
+        Path archive = Files.createTempFile(toolsDirectory, "ffmpeg-", ".gz");
+        Path extracted = Files.createTempFile(toolsDirectory, "ffmpeg-", ".download");
+        try {
+            download(URI.create(STATIC_FFMPEG_BASE_URL + asset), archive);
+            verifyChecksum(archive, asset, expectedSha256 + "  " + asset);
+            try (InputStream input = new GZIPInputStream(new BufferedInputStream(Files.newInputStream(archive)))) {
+                Files.copy(input, extracted, StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (!isNativeExecutable(extracted)) {
+                throw new IOException(asset + " did not contain a native executable");
+            }
+            makeExecutable(extracted);
+            ExternalProcess.Result result = ExternalProcess.run(
+                List.of(extracted.toAbsolutePath().toString(), "-version"), PROCESS_TIMEOUT
+            );
+            if (!result.successful()) {
+                throw new IOException("Downloaded " + asset + " failed its health check: " + processFailure(result));
+            }
+            replace(extracted, target);
+            makeExecutable(target);
         } finally {
             Files.deleteIfExists(archive);
             Files.deleteIfExists(extracted);
@@ -629,6 +697,17 @@ final class MediaToolchain {
                 return arm64 ? "yt-dlp_musllinux_aarch64" : "yt-dlp_musllinux";
             }
             return arm64 ? "yt-dlp_linux_aarch64" : "yt-dlp_linux";
+        }
+
+        /** Platform suffix of the static ffmpeg assets, or null if there is no build for this platform. */
+        String staticFfmpegSuffix() {
+            if (windows) {
+                return arm64 ? null : "win32-x64";
+            }
+            if (mac) {
+                return arm64 ? "darwin-arm64" : "darwin-x64";
+            }
+            return arm64 ? "linux-arm64" : "linux-x64";
         }
 
         String denoAsset() {

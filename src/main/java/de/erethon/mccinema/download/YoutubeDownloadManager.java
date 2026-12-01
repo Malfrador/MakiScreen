@@ -12,6 +12,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -43,6 +44,9 @@ public class YoutubeDownloadManager {
     private final MediaToolchain toolchain;
     private final FfmpegProvider ffmpegProvider;
     private volatile boolean ffmpegDetectionComplete;
+    private final AtomicBoolean ffmpegProvisioning = new AtomicBoolean();
+    private volatile boolean ffmpegDownloadAttempted;
+    private volatile boolean ffmpegWarningLogged;
     private long lastAutomaticRepairMillis;
 
     public YoutubeDownloadManager(MCCinema plugin) {
@@ -54,10 +58,10 @@ public class YoutubeDownloadManager {
         }
 
         this.toolchain = new MediaToolchain(plugin);
-        this.ffmpegProvider = new FfmpegProvider(plugin);
+        this.ffmpegProvider = new FfmpegProvider(plugin, toolchain.managedFfmpeg().toFile());
 
         if (hasUserConsent()) {
-            toolchain.initializeAsync().exceptionally(error -> {
+            initializeAsync().exceptionally(error -> {
                 plugin.getLogger().warning("Media resolver initialization failed: " + rootMessage(error));
                 return null;
             });
@@ -115,14 +119,16 @@ public class YoutubeDownloadManager {
         if (!hasUserConsent()) {
             return CompletableFuture.failedFuture(new IllegalStateException("Media tool download consent is required"));
         }
-        return toolchain.initializeAsync();
+        return toolchain.initializeAsync().whenComplete((ignored, error) -> provisionFfmpegAsync());
     }
 
     public CompletableFuture<Void> repairAsync() {
         if (!hasUserConsent()) {
             return CompletableFuture.failedFuture(new IllegalStateException("Media tool download consent is required"));
         }
-        return toolchain.repairAsync();
+        ffmpegDownloadAttempted = false;
+        ffmpegWarningLogged = false;
+        return toolchain.repairAsync().whenComplete((ignored, error) -> provisionFfmpegAsync());
     }
 
     public RepairRequest requestRepairAsync() {
@@ -132,10 +138,52 @@ public class YoutubeDownloadManager {
             );
         }
         MediaToolchain.RepairRequest request = toolchain.requestRepairAsync();
-        return new RepairRequest(request.completion(), request.started());
+        if (request.started()) {
+            ffmpegDownloadAttempted = false;
+            ffmpegWarningLogged = false;
+        }
+        return new RepairRequest(
+            request.completion().whenComplete((ignored, error) -> provisionFfmpegAsync()), request.started()
+        );
     }
 
     public record RepairRequest(CompletableFuture<Void> completion, boolean started) {
+    }
+
+    /**
+     * Makes sure a working ffmpeg is available, downloading a static build into the tools directory if neither
+     * the configured, bundled nor system ffmpeg works (e.g. in headless containers that lack the X11 libraries
+     * the bundled build links against). Runs in the background and downloads at most once per startup or repair.
+     */
+    private void provisionFfmpegAsync() {
+        if (!ffmpegProvisioning.compareAndSet(false, true)) {
+            return;
+        }
+        CompletableFuture.runAsync(() -> {
+            try {
+                ensureFfmpegDetected();
+                if (ffmpegProvider.available() || ffmpegDownloadAttempted || !hasUserConsent()) {
+                    return;
+                }
+                ffmpegDownloadAttempted = true;
+                plugin.getLogger().info("No working ffmpeg found; downloading a static ffmpeg build...");
+                toolchain.installStaticFfmpeg();
+                synchronized (this) {
+                    ffmpegProvider.detect();
+                    ffmpegDetectionComplete = true;
+                }
+            } catch (Exception error) {
+                plugin.getLogger().warning("Could not download a static ffmpeg build: " + rootMessage(error));
+            } finally {
+                if (!ffmpegProvider.available() && !ffmpegWarningLogged) {
+                    ffmpegWarningLogged = true;
+                    plugin.getLogger().warning("No executable ffmpeg installation is available; merging and FPS "
+                        + "conversion will use fallbacks. Set youtube.tools.ffmpeg-path in config.yml to use your "
+                        + "own ffmpeg build, or run /mcc media retry.");
+                }
+                ffmpegProvisioning.set(false);
+            }
+        });
     }
 
     private synchronized void ensureFfmpegDetected() {

@@ -16,10 +16,17 @@ final class FfmpegProvider {
     private String location;
     private Map<String, String> environment = Map.of();
 
-    FfmpegProvider(MCCinema plugin) {
+    private final File managedExecutable;
+
+    FfmpegProvider(MCCinema plugin, File managedExecutable) {
         this.plugin = plugin;
+        this.managedExecutable = managedExecutable;
     }
 
+    /**
+     * Picks the first working ffmpeg, in this order: the configured youtube.tools.ffmpeg-path, a static build
+     * previously downloaded into the tools directory, the bundled JavaCV build, and finally ffmpeg from PATH.
+     */
     void detect() {
         String platform = Loader.getPlatform();
         String executableName = platform.startsWith("windows") ? "ffmpeg.exe" : "ffmpeg";
@@ -30,24 +37,23 @@ final class FfmpegProvider {
             if (custom.isDirectory()) {
                 custom = new File(custom, executableName);
             }
-            try {
-                ExternalProcess.Result result = ExternalProcess.run(
-                    List.of(custom.getAbsolutePath(), "-version"), Duration.ofSeconds(10)
-                );
-                if (result.successful()) {
-                    executable = custom.getAbsolutePath();
-                    location = custom.getParentFile() == null ? null : custom.getParentFile().getAbsolutePath();
-                    environment = Map.of();
-                    plugin.getLogger().info("Using configured ffmpeg executable: " + executable);
-                    return;
-                }
-                plugin.getLogger().warning("Configured ffmpeg (youtube.tools.ffmpeg-path) failed its health check: "
-                    + firstLine(result.output()));
-            } catch (Exception error) {
-                plugin.getLogger().warning("Configured ffmpeg (youtube.tools.ffmpeg-path) could not be started: "
-                    + concise(error));
+            String failure = healthCheck(custom);
+            if (failure == null) {
+                use(custom);
+                plugin.getLogger().info("Using configured ffmpeg executable: " + executable);
+                return;
             }
-            plugin.getLogger().warning("Falling back to the bundled ffmpeg.");
+            plugin.getLogger().warning("Configured ffmpeg (youtube.tools.ffmpeg-path) is not usable: " + failure);
+        }
+
+        if (managedExecutable != null && managedExecutable.isFile()) {
+            String failure = healthCheck(managedExecutable);
+            if (failure == null) {
+                use(managedExecutable);
+                plugin.getLogger().info("Using downloaded static ffmpeg executable");
+                return;
+            }
+            plugin.getLogger().warning("Downloaded static ffmpeg is not usable: " + failure);
         }
 
         try {
@@ -71,9 +77,9 @@ final class FfmpegProvider {
                 String failure = firstLine(result.output());
                 plugin.getLogger().warning("Bundled ffmpeg health check failed: " + failure);
                 if (failure.contains("error while loading shared libraries")) {
-                    plugin.getLogger().warning("The bundled ffmpeg needs system libraries that are missing on this host "
-                        + "(common in headless containers). Install them, or download a static ffmpeg build and set "
-                        + "youtube.tools.ffmpeg-path in config.yml.");
+                    plugin.getLogger().info("The bundled ffmpeg needs system libraries that are missing on this host "
+                        + "(common in headless containers). MCCinema will download a static ffmpeg build instead "
+                        + "once media tool downloads are allowed.");
                 }
             }
         } catch (Throwable error) {
@@ -97,8 +103,24 @@ final class FfmpegProvider {
         executable = null;
         location = null;
         environment = Map.of();
-        plugin.getLogger().warning("No executable ffmpeg installation is available; merging and FPS conversion "
-            + "will use fallbacks. Set youtube.tools.ffmpeg-path in config.yml to use your own ffmpeg build.");
+    }
+
+    /** Returns null if the executable runs, otherwise a short failure description. */
+    private String healthCheck(File candidate) {
+        try {
+            ExternalProcess.Result result = ExternalProcess.run(
+                List.of(candidate.getAbsolutePath(), "-version"), Duration.ofSeconds(10)
+            );
+            return result.successful() ? null : firstLine(result.output());
+        } catch (Exception error) {
+            return concise(error);
+        }
+    }
+
+    private void use(File candidate) {
+        executable = candidate.getAbsolutePath();
+        location = candidate.getParentFile() == null ? null : candidate.getParentFile().getAbsolutePath();
+        environment = Map.of();
     }
 
     private File findExecutable(File[] resources, String name) {
