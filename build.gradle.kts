@@ -17,7 +17,7 @@ plugins {
 }
 
 group = "cat.maki.makiscreen"
-version = "2.5.2"
+version = "2.5.3"
 
 // JavaCV/FFmpeg are not shaded: MCCinemaLoader resolves them at startup through Paper's library loader,
 // downloading only the native classifier for the host platform. Keep these in sync with the loader via
