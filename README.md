@@ -12,6 +12,9 @@ Paper plugin to play back video (and audio) in-game without the use of clientsid
 * Various compression techniques are used to reduce bandwidth usage as much as possible by only updating whats actually needed
     * Interframe compression, downsampling, dirty region detection and more
 
+## Installation
+Drop the jar into your Paper server's `plugins` folder. On the first start, Paper downloads the FFmpeg/JavaCV libraries for your platform (about 25 MB, from Paper's Maven Central mirror) into the server's `libraries` folder, so the server needs internet access once. Supported platforms: Linux x86_64/arm64/ppc64le, Windows x86_64 and macOS x86_64/arm64.
+
 ## Basic usage
 _All commands have helpful tab-completion available_
 1) Use `/mcc create <screen id> <aspect ratio> [x] [y]` while looking at the lower left corner to create a screen

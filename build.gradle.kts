@@ -1,4 +1,5 @@
 import net.minecrell.pluginyml.bukkit.BukkitPluginDescription
+import net.minecrell.pluginyml.paper.PaperPluginDescription
 
 repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
@@ -13,11 +14,17 @@ plugins {
     id("io.papermc.paperweight.userdev") version "2.0.0-beta.21"
     id("xyz.jpenilla.run-paper") version "3.0.2"
     id("com.gradleup.shadow") version "9.3.1"
-    id("net.minecrell.plugin-yml.bukkit") version "0.5.1"
+    id("net.minecrell.plugin-yml.paper") version "0.6.0"
 }
 
 group = "cat.maki.makiscreen"
 version = "2.5.2"
+
+// JavaCV/FFmpeg are not shaded: MCCinemaLoader resolves them at startup through Paper's library loader,
+// downloading only the native classifier for the host platform. Keep these in sync with the loader via
+// the generated mccinema-libraries.properties resource.
+val javacvVersion = "1.5.10"
+val ffmpegVersion = "6.1.1-$javacvVersion"
 
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
@@ -29,13 +36,10 @@ dependencies {
     annotationProcessor("net.strokkur.commands:processor-paper:2.3.0")
     compileOnly("com.viaversion:viaversion-api:5.12.1")
     implementation("de.erethon:bedrock:1.5.18") { isTransitive = false }
-    // FFmpeg
-    implementation("org.bytedeco:javacv:1.5.10")
-    implementation("org.bytedeco:ffmpeg:6.1.1-1.5.10:windows-x86_64")
-    implementation("org.bytedeco:ffmpeg:6.1.1-1.5.10:linux-x86_64")
-    implementation("org.bytedeco:javacpp:1.5.10")
-    implementation("org.bytedeco:javacpp:1.5.10:windows-x86_64")
-    implementation("org.bytedeco:javacpp:1.5.10:linux-x86_64")
+    // FFmpeg (resolved at runtime by MCCinemaLoader, see above)
+    compileOnly("org.bytedeco:javacv:$javacvVersion") { isTransitive = false }
+    compileOnly("org.bytedeco:ffmpeg:$ffmpegVersion") { isTransitive = false }
+    compileOnly("org.bytedeco:javacpp:$javacvVersion") { isTransitive = false }
     //  yt-dlp output parsing
     implementation("com.alibaba:fastjson:1.2.83")
 }
@@ -56,6 +60,14 @@ tasks {
         options.release.set(25)
     }
 
+    processResources {
+        val properties = mapOf("javacvVersion" to javacvVersion, "ffmpegVersion" to ffmpegVersion)
+        inputs.properties(properties)
+        filesMatching("mccinema-libraries.properties") {
+            expand(properties)
+        }
+    }
+
     runServer {
         minecraftVersion("26.3")
     }
@@ -69,9 +81,6 @@ tasks {
 
         dependencies {
             include(dependency("de.erethon:bedrock:1.5.18"))
-            include(dependency("org.bytedeco:javacv:.*"))
-            include(dependency("org.bytedeco:ffmpeg:.*"))
-            include(dependency("org.bytedeco:javacpp:.*"))
             include(dependency("com.alibaba:fastjson:.*"))
         }
 
@@ -79,11 +88,18 @@ tasks {
         mergeServiceFiles()
     }
 
-    bukkit {
+    paper {
         load = BukkitPluginDescription.PluginLoadOrder.STARTUP
         main = "de.erethon.mccinema.MCCinema"
+        loader = "de.erethon.mccinema.MCCinemaLoader"
         apiVersion = "26.2" // Lowest supported API version
-        softDepend = listOf("ViaVersion")
+        serverDependencies {
+            register("ViaVersion") {
+                required = false
+                load = PaperPluginDescription.RelativeLoadOrder.BEFORE
+                joinClasspath = true
+            }
+        }
         authors = listOf("Maki", "Malfrador")
         name = "MCCinema"
         version = project.version.toString()
