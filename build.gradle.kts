@@ -3,7 +3,6 @@ import net.minecrell.pluginyml.paper.PaperPluginDescription
 
 repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.erethon.de/snapshots/")
     maven("https://eldonexus.de/repository/maven-public/")
     maven("https://jitpack.io")
     maven("https://repo.viaversion.com")
@@ -44,7 +43,6 @@ dependencies {
     compileOnly("net.strokkur.commands:annotations-paper:2.3.0")
     annotationProcessor("net.strokkur.commands:processor-paper:2.3.0")
     compileOnly("com.viaversion:viaversion-api:5.12.1")
-    implementation("de.erethon:bedrock:1.5.18") { isTransitive = false }
     // FFmpeg (resolved at runtime by MCCinemaLoader, see above)
     compileOnly("org.bytedeco:javacv:$javacvVersion") { isTransitive = false }
     compileOnly("org.bytedeco:ffmpeg:$ffmpegVersion") { isTransitive = false }
@@ -97,11 +95,9 @@ tasks {
         archiveClassifier.set("all")
 
         dependencies {
-            include(dependency("de.erethon:bedrock:1.5.18"))
             include(dependency("com.alibaba:fastjson:.*"))
         }
 
-        relocate("de.erethon.bedrock", "de.erethon.mccinema.bedrock")
         mergeServiceFiles()
     }
 

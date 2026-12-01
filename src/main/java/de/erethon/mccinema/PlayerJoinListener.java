@@ -7,9 +7,8 @@ import org.bukkit.event.player.PlayerJoinEvent;
 /**
  * Forwards player joins to {@link MCCinema#onPlayerJoin(PlayerJoinEvent)}.
  * <p>
- * This must not be the main class: Bukkit reflects over all public methods of a listener, including the ones
- * MCCinema inherits from EPlugin. Some of those reference optional classes (Vault, bStats Metrics) that may not
- * be present at runtime, which makes Bukkit skip the whole listener.
+ * Kept separate from the main class: Bukkit reflects over all public methods of a listener, and if any
+ * signature references a class missing at runtime, the whole listener is silently skipped.
  */
 public class PlayerJoinListener implements Listener {
 

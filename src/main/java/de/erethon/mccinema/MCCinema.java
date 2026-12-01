@@ -9,13 +9,11 @@ import de.erethon.mccinema.resourcepack.ResourcePackManager.HostedResourcePack;
 import de.erethon.mccinema.screen.Screen;
 import de.erethon.mccinema.screen.ScreenManager;
 import de.erethon.mccinema.video.*;
-import de.erethon.bedrock.compatibility.Internals;
-import de.erethon.bedrock.plugin.EPlugin;
-import de.erethon.bedrock.plugin.EPluginSettings;
 import de.erethon.mccinema.video.film.FilmResourcePack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bytedeco.ffmpeg.global.avutil;
 import org.bytedeco.javacv.FFmpegLogCallback;
@@ -29,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 
-public final class MCCinema extends EPlugin {
+public final class MCCinema extends JavaPlugin {
 
     private final Logger logger = getLogger();
     private static MCCinema instance;
@@ -45,15 +43,10 @@ public final class MCCinema extends EPlugin {
 
     public MCCinema() {
         instance = this;
-        settings = EPluginSettings.builder()
-                .internals(Internals.NEW)
-                .economy(false)
-                .build();
     }
 
     @Override
     public void onLoad() {
-        super.onLoad();
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS.newHandler(event ->
             MCCCommandBrigadier.register(event.registrar())
         ));
@@ -61,7 +54,6 @@ public final class MCCinema extends EPlugin {
 
     @Override
     public void onEnable() {
-        super.onEnable();
         instance = this;
 
         configureFfmpegLogging();
