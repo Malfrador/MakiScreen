@@ -18,6 +18,25 @@ import java.util.regex.Pattern;
 
 public class YoutubeDownloadManager {
 
+    private static final Pattern HTTP_URL = Pattern.compile("(?i)^https?://\\S+$");
+    private static final Pattern YOUTUBE_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
+
+    /**
+     * Turns user input into something safe to hand to yt-dlp: an http(s) URL, or a bare
+     * YouTube video ID expanded to a watch URL. Anything else (in particular input starting
+     * with '-', which yt-dlp would parse as an option) is rejected.
+     */
+    public static String normalizeSource(String input) {
+        String source = input == null ? "" : input.trim();
+        if (HTTP_URL.matcher(source).matches()) {
+            return source;
+        }
+        if (YOUTUBE_ID.matcher(source).matches()) {
+            return "https://www.youtube.com/watch?v=" + source;
+        }
+        throw new IllegalArgumentException("Expected an http(s) URL or an 11-character YouTube video ID.");
+    }
+
     private final MCCinema plugin;
     private final File videosDirectory;
     private final Map<UUID, DownloadTask> activeDownloads = new ConcurrentHashMap<>();
@@ -315,7 +334,7 @@ public class YoutubeDownloadManager {
             throw new IllegalStateException("Media resolver is not ready");
         }
         List<String> arguments = new ArrayList<>(List.of(
-            "--dump-single-json", "--no-playlist", videoIdOrUrl
+            "--dump-single-json", "--no-playlist", "--", videoIdOrUrl
         ));
         ExternalProcess.Result result = executeYtDlp(arguments, Duration.ofSeconds(45), useCookies);
         String jsonString = extractJson(result.output());
@@ -344,7 +363,8 @@ public class YoutubeDownloadManager {
     /**
      * Download a video from YouTube using yt-dlp
      */
-    public DownloadTask downloadVideo(String videoIdOrUrl, String customName, boolean convertToFps, DownloadProgressCallback callback) {
+    public DownloadTask downloadVideo(String rawSource, String customName, boolean convertToFps, DownloadProgressCallback callback) {
+        String videoIdOrUrl = normalizeSource(rawSource);
         UUID downloadId = UUID.randomUUID();
         DownloadTask task = new DownloadTask(downloadId, videoIdOrUrl, customName, callback);
         activeDownloads.put(downloadId, task);
@@ -394,6 +414,7 @@ public class YoutubeDownloadManager {
                 command.add("--no-playlist");
                 command.add("--progress");
                 command.add("--newline");
+                command.add("--");
                 command.add(videoIdOrUrl);
 
                 ProcessBuilder pb = new ProcessBuilder(command);
@@ -506,7 +527,7 @@ public class YoutubeDownloadManager {
             "--sub-langs", "all,-live_chat", "--sub-format", "srt/vtt/best",
             "--convert-subs", "srt", "-o", videoFile.getAbsolutePath(),
             "-o", "subtitle:" + new File(subtitleDirectory, baseName + ".%(ext)s").getAbsolutePath(),
-            "--no-playlist", source));
+            "--no-playlist", "--", source));
         ExternalProcess.Result result = executeYtDlp(arguments, Duration.ofMinutes(10), useCookies);
         if (!result.successful()) throw YtDlpException.fromProcess(result, useCookies);
         String prefix = baseName + ".";

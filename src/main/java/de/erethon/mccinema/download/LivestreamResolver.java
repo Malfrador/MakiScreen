@@ -70,6 +70,7 @@ public class LivestreamResolver {
             "-f", LIVE_FORMAT,
             "--dump-single-json",
             "--no-playlist",
+            "--",
             url
         );
         ExternalProcess.Result result = downloadManager.executeResolver(arguments, Duration.ofSeconds(60), useCookies);

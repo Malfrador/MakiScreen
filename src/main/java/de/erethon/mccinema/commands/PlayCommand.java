@@ -27,6 +27,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -45,6 +46,7 @@ public class PlayCommand {
 
     private final MCCinema plugin = MCCinema.getInstance();
     private static final MiniMessage MM = MiniMessage.miniMessage();
+    private static final String EXTERNAL_MEDIA_PERMISSION = "mccinema.play.external";
 
     private BukkitTask progressTask;
     private BossBar progressBar;
@@ -84,6 +86,13 @@ public class PlayCommand {
             if (!videoFile.exists()) {
                 videoFile = new File(plugin.getDataFolder(), fileName);
             }
+        }
+        // Checked before exists() so players without the permission can't probe the filesystem.
+        if (!isInsideDataFolder(videoFile) && !sender.hasPermission(EXTERNAL_MEDIA_PERMISSION)) {
+            sender.sendMessage(Component.text("You can only play media from the plugin folder.", NamedTextColor.RED));
+            sender.sendMessage(Component.text("Place videos in: " +
+                plugin.getDataFolder().getAbsolutePath() + "/videos/", NamedTextColor.GRAY));
+            return;
         }
         if (!videoFile.exists()) {
             sender.sendMessage(Component.text("Video file or DCP '" + fileName + "' not found!", NamedTextColor.RED));
@@ -609,6 +618,16 @@ public class PlayCommand {
             ditherInfo + viewerInfo +
             "\n<gray>  Audio: <yellow>Not supported for livestreams"
         ));
+    }
+
+    /**
+     * Lexical check (normalize, not canonicalize) so that ".." can't escape the plugin folder,
+     * while symlinks an admin placed inside the folder keep working.
+     */
+    private boolean isInsideDataFolder(File file) {
+        Path root = plugin.getDataFolder().toPath().toAbsolutePath().normalize();
+        Path target = file.toPath().toAbsolutePath().normalize();
+        return target.startsWith(root);
     }
 
     private boolean isUrl(String source) {

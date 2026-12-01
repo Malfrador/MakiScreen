@@ -101,6 +101,10 @@ tasks {
                 description = "Allows playing videos"
                 default = BukkitPluginDescription.Permission.Default.OP
             }
+            register("mccinema.play.external") {
+                description = "Allows playing media from paths outside the plugin folder"
+                default = BukkitPluginDescription.Permission.Default.OP
+            }
             register("mccinema.control") {
                 description = "Allows pause/resume/stop/seek"
                 default = BukkitPluginDescription.Permission.Default.OP
