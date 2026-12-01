@@ -4,10 +4,62 @@ import de.erethon.mccinema.screen.MapTile;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.zip.Deflater;
 
 /** Bounded exact delta planner. Allocates payloads only after choosing rectangles. */
 public final class FilmPatchPlanner {
+    /** Vanilla/Velocity defaults: packets below the threshold are sent uncompressed. */
+    private static final int COMPRESSION_THRESHOLD = 256;
+    private static final int COMPRESSION_LEVEL = 6;
+    private static final ThreadLocal<Deflater> DEFLATER =
+        ThreadLocal.withInitial(() -> new Deflater(COMPRESSION_LEVEL));
+    private static final ThreadLocal<byte[]> DEFLATE_BUFFER =
+        ThreadLocal.withInitial(() -> new byte[MapTile.TOTAL_PIXELS + 1024]);
+
     private FilmPatchPlanner() {}
+
+    /**
+     * Choose the rectangles that are smallest after per-packet compression. Raw byte counts
+     * favour many tight patches, but each packet is deflated on its own, so calm content is
+     * usually cheaper as one larger rectangle while fast motion benefits from splitting.
+     */
+    public static List<MapTile.DirtyRegion> planCompressed(byte[] current, byte[] previous,
+                                                          MapTile.DirtyRegion bounding,
+                                                          int limit, int overhead) {
+        List<MapTile.DirtyRegion> best = List.of(bounding);
+        if (limit <= 1 || previous == null || previous.length != current.length) return best;
+        int bestCost = wireSize(best, overhead);
+        int[] limits = limit > 8 ? new int[]{8, limit} : new int[]{limit};
+        for (int candidateLimit : limits) {
+            List<MapTile.DirtyRegion> candidate = plan(current, previous, bounding, candidateLimit, overhead);
+            if (candidate.size() <= 1) continue;
+            int cost = wireSize(candidate, overhead);
+            if (cost < bestCost) {
+                best = candidate;
+                bestCost = cost;
+            }
+        }
+        return best;
+    }
+
+    /** Estimated bytes after proxy compression, including per-packet framing. */
+    static int wireSize(List<MapTile.DirtyRegion> regions, int overhead) {
+        int total = 0;
+        for (MapTile.DirtyRegion region : regions) total += compressedSize(region.data()) + overhead;
+        return total;
+    }
+
+    static int compressedSize(byte[] payload) {
+        if (payload.length < COMPRESSION_THRESHOLD) return payload.length;
+        Deflater deflater = DEFLATER.get();
+        byte[] buffer = DEFLATE_BUFFER.get();
+        deflater.reset();
+        deflater.setInput(payload);
+        deflater.finish();
+        int total = 0;
+        while (!deflater.finished()) total += deflater.deflate(buffer);
+        return total;
+    }
 
     public static List<MapTile.DirtyRegion> plan(byte[] current, byte[] previous,
                                                 MapTile.DirtyRegion bounding,

@@ -86,9 +86,13 @@ public final class FilmThroughputBenchmark {
                                 width, height, x, y, tilesWide, tilesHigh,
                                 previousTiles[index], 0, 0, number % 121 == 0, tolerance,
                                 number + 1, number, motionCounts, index);
-                            byte[] carrier = carrierLayout == 1 ? recordMajorCarrier(encoded)
-                                : carrierLayout == 2 ? motionFrontCarrier(encoded)
-                                : carrierLayout == 3 ? blockMajorCarrier(encoded) : encoded;
+                            // 0 = wire layout; 4 = fixed-plane working layout;
+                            // 1-3 = offline rearrangements of the working layout.
+                            byte[] fixed = carrierLayout == 0 ? null : FilmCodec.toWorking(encoded);
+                            byte[] carrier = carrierLayout == 1 ? recordMajorCarrier(fixed)
+                                : carrierLayout == 2 ? motionFrontCarrier(fixed)
+                                : carrierLayout == 3 ? blockMajorCarrier(fixed)
+                                : carrierLayout == 4 ? fixed : encoded;
                             byte[] priorCarrier = previousCarriers[index];
                             int tileChanges = 0;
                             int minX = 128, minY = 128, maxX = -1, maxY = -1;
@@ -205,7 +209,7 @@ public final class FilmThroughputBenchmark {
         return result;
     }
 
-    /** Offline transport experiment; the production decoder still uses plane-major symbols. */
+    /** Offline transport experiment on the fixed-plane working layout. */
     private static byte[] recordMajorCarrier(byte[] input) {
         byte[] result = new byte[input.length];
         Arrays.fill(result, (byte) 4);

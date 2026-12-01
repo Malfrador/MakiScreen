@@ -68,7 +68,7 @@ void main() {
             #endif
             return;
         }
-        bool temporal = fullscreen && mccSymbol(ivec2(127, 15)) == 11;
+        bool temporal = fullscreen && mccSymbol(ivec2(127, 15)) == 12;
         bool firstTile = temporal && mccSymbol(ivec2(15, 31)) == 0
             && mccSymbol(ivec2(31, 31)) == 0;
         bool metadataPixel = firstTile && pixel.y < 8
@@ -78,6 +78,7 @@ void main() {
         if (metadataPixel) {
             decoded = pixel.x < 16 ? mccFrameSequence(0)
                 : pixel.x < 64 ? mccFrameSequence(3)
+                : pixel.x < 104 ? mccGlobalVector()
                 : vec3(1.0, 0.0, mccSymbol(ivec2(127, 31)) == 100 ? 1.0 / 255.0 : 2.0 / 255.0);
         } else {
             decoded = mccFilmPixel(pixel);

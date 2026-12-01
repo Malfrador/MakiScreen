@@ -23,7 +23,7 @@ public final class FilmReconstructionTest {
         byte[][] keyTiles = new byte[2][];
         int[] key = encode(source, null, null, keyTiles, true, 0, 1, 0, null);
         if (!FilmCodec.isFullscreenEncoded(keyTiles[0]) || !FilmCodec.isFullscreenAnchor(keyTiles[0])) {
-            throw new AssertionError("Keyframe carrier lost its version 11 header");
+            throw new AssertionError("Keyframe carrier lost its fullscreen header");
         }
         if (frameId(keyTiles[0], 0) != 1 || frameId(keyTiles[0], 3) != 0) {
             throw new AssertionError("Keyframe sequence metadata was not encoded");
@@ -86,7 +86,10 @@ public final class FilmReconstructionTest {
             false, 0, 5, 4, null);
         int[] cutKeyframe = encode(hardCut, null, null, new byte[2][],
             true, 0, 5, 0, null);
-        assertPicturesNear(cutKeyframe, cutInterframe, 8, "hard cut");
+        if (pictureError(hardCut, cutInterframe) > pictureError(hardCut, cutKeyframe)) {
+            throw new AssertionError("Hard-cut interframe is less accurate than a keyframe");
+        }
+        assertResidualColorShift();
         assertSkippedFrameRepairs(key, keyTiles);
         assertSkippedBlackWhiteEdge();
         System.out.println("PASS: palette regions, rolling reference, skipped frames, and reconstruction");
@@ -426,19 +429,7 @@ public final class FilmReconstructionTest {
     }
 
     private static boolean motionBlock(byte[] tile, int blockX, int blockY) {
-        int macroX = blockX / 4, macroY = blockY / 4;
-        int record = (blockY % 4) * 4 + blockX % 4;
-        int bit = 1736 + record * 3 + 1;
-        int symbol = bit / 7, shift = bit % 7;
-        int first = (tile[(macroY * 16 + symbol / 16) * 128
-            + macroX * 16 + symbol % 16] & 255) - 4;
-        int value = first;
-        if (shift > 5) {
-            int next = symbol + 1;
-            value |= ((tile[(macroY * 16 + next / 16) * 128
-                + macroX * 16 + next % 16] & 255) - 4) << 7;
-        }
-        return ((value >>> shift) & 3) == 3;
+        return FilmCodec.wireMode(tile, blockX, blockY) == 3;
     }
 
     private static int countDetailedBlocks(byte[][] tiles) {
@@ -446,16 +437,63 @@ public final class FilmReconstructionTest {
         for (byte[] tile : tiles) {
             for (int by = 0; by < 32; by++) {
                 for (int bx = 0; bx < 32; bx++) {
-                    if (!motionBlock(tile, bx, by)) continue;
-                    int record = (by & 3) * 4 + (bx & 3);
-                    int rawBit = record * 16 + 15;
-                    int symbol = rawBit / 7;
-                    int index = (by / 4 * 16 + symbol / 16) * 128 + bx / 4 * 16 + symbol % 16;
-                    if ((((tile[index] & 255) - 4) >>> (rawBit % 7) & 1) != 0) count++;
+                    if (FilmCodec.wireMotionDetail(tile, bx, by)) count++;
                 }
             }
         }
         return count;
+    }
+
+    /** A per-channel color shift defeats grey motion residuals; residual blocks code it. */
+    private static void assertResidualColorShift() {
+        int[] source = new int[WIDTH * HEIGHT];
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                int texture = ((x * 7 + y * 13) % 23) * 3;
+                source[y * WIDTH + x] = (80 + texture) << 16 | (90 + (x & 31)) << 8 | (100 + texture / 2);
+            }
+        }
+        byte[][] keyTiles = new byte[2][];
+        int[] key = encode(source, null, null, keyTiles, true, 0, 1, 0, null);
+        int[] shifted = new int[source.length];
+        for (int i = 0; i < key.length; i++) {
+            int color = key[i];
+            int red = Math.min(255, ((color >>> 16) & 255) + 24);
+            int green = (color >>> 8) & 255;
+            int blue = Math.max(0, (color & 255) - 18);
+            shifted[i] = red << 16 | green << 8 | blue;
+        }
+        byte[][] tiles = new byte[2][];
+        int[] decoded = encode(shifted, key, keyTiles, tiles, false, 0, 2, 1, null);
+        int residualBlocks = 0;
+        for (byte[] tile : tiles) {
+            for (int by = 0; by < 32; by++) {
+                for (int bx = 0; bx < 32; bx++) {
+                    if (FilmCodec.wireResidual(tile, bx, by)) residualBlocks++;
+                }
+            }
+        }
+        if (residualBlocks < 1000) {
+            throw new AssertionError("Color shift did not use residual blocks: " + residualBlocks);
+        }
+        if (pictureError(shifted, decoded) > 2L * shifted.length) {
+            throw new AssertionError("Residual reconstruction is inaccurate: " + pictureError(shifted, decoded));
+        }
+    }
+
+    private static long pictureError(int[] expected, int[] actual) {
+        long total = 0;
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                if (metadataPixel(x, y)) continue;
+                int a = expected[y * WIDTH + x], b = actual[y * WIDTH + x];
+                for (int shift = 0; shift < 24; shift += 8) {
+                    int d = ((a >>> shift) & 255) - ((b >>> shift) & 255);
+                    total += (long) d * d;
+                }
+            }
+        }
+        return total;
     }
 
     private static boolean metadataPixel(int x, int y) {

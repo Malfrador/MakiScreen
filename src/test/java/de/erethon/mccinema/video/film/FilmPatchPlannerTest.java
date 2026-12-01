@@ -66,5 +66,19 @@ public final class FilmPatchPlannerTest {
         }
         if (!Arrays.equals(applied, current)) throw new AssertionError("Patch omitted a carrier change");
         if (cost > box.length + 16) throw new AssertionError("Patch plan increased wire cost");
+
+        List<MapTile.DirtyRegion> compressed = FilmPatchPlanner.planCompressed(current, previous, bounding, limit, 16);
+        if (compressed.size() > limit) throw new AssertionError("Compressed plan exceeded the packet limit");
+        byte[] compressedApplied = previous.clone();
+        for (MapTile.DirtyRegion patch : compressed) {
+            for (int y = 0; y < patch.height(); y++) {
+                System.arraycopy(patch.data(), y * patch.width(), compressedApplied,
+                    (patch.y() + y) * 128 + patch.x(), patch.width());
+            }
+        }
+        if (!Arrays.equals(compressedApplied, current)) throw new AssertionError("Compressed plan omitted a change");
+        if (FilmPatchPlanner.wireSize(compressed, 16) > FilmPatchPlanner.wireSize(List.of(bounding), 16)) {
+            throw new AssertionError("Compressed plan cost more than one bounding patch");
+        }
     }
 }

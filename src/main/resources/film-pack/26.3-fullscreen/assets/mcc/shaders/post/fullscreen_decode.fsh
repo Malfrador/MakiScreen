@@ -53,6 +53,15 @@ void main() {
         fragColor = vec4(float(encoded.r) / 127.0, current.g, current.b, 1.0);
         return;
     }
+    if (encoded.g >= 128) {
+        // Residual pixel: prediction at the frame's global vector plus a per-channel residual.
+        ivec3 globalVector = framePixel(ivec2(100, 4), frameSize);
+        ivec2 shift = ivec2(globalVector.g - 64, globalVector.b - 64);
+        ivec2 origin = clamp(pixel + ivec2(shift.x, -shift.y), ivec2(0), frameSize - 1);
+        vec3 delta = vec3(float(encoded.r - 192), float(encoded.g - 192), float(encoded.b - 128)) / 255.0;
+        fragColor = vec4(clamp(texelFetch(PreviousSampler, origin, 0).rgb + delta, 0.0, 1.0), 1.0);
+        return;
+    }
     ivec2 motion = ivec2(encoded.r - 192, (encoded.g & 127) - 64);
     int residual = encoded.b - 128;
     ivec2 source = clamp(pixel + ivec2(motion.x, -motion.y), ivec2(0), frameSize - 1);

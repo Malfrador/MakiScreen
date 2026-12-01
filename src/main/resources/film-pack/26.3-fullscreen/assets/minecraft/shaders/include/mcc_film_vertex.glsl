@@ -14,7 +14,7 @@ int mccSymbol(ivec2 position);
 
 bool mccFullscreenTexture() {
     return textureSize(Sampler0, 0) == ivec2(128, 128)
-        && (mccSymbol(ivec2(127, 15)) == 7 || mccSymbol(ivec2(127, 15)) == 11);
+        && (mccSymbol(ivec2(127, 15)) == 7 || mccSymbol(ivec2(127, 15)) == 12);
 }
 
 bool mccFilmTexture() {
@@ -24,7 +24,7 @@ bool mccFilmTexture() {
         if (mccPackedRgb(mccRgb(position)) != MCC_HEADER_RGB[i]) return false;
     }
     int version = mccSymbol(ivec2(127, 15));
-    if (version == 5) {
+    if (version == 6) {
         for (int i = 8; i < 16; i++) {
             ivec2 position = ivec2(i % 8, i / 8) * 16 + ivec2(15);
             if (mccPackedRgb(mccRgb(position)) != MCC_HEADER_RGB[i]) return false;
@@ -36,7 +36,7 @@ bool mccFilmTexture() {
     return mccSymbol(ivec2(79, 31)) == 26
         && mccSymbol(ivec2(95, 31)) == 3
         && ((version == 7 && mccSymbol(ivec2(111, 31)) == 7 && frameKind == 98)
-            || (version == 11 && mccSymbol(ivec2(111, 31)) == 11
+            || (version == 12 && mccSymbol(ivec2(111, 31)) == 12
                 && (frameKind == 99 || frameKind == 100)));
 }
 

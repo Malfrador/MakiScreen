@@ -106,9 +106,10 @@ performance:
       # Higher values improve compression for sparse noise/motion at some CPU cost
       max-patches-per-tile: 24
 
-      # Fullscreen film with Velocity compression is smaller on the wire with
-      # one larger patch per map. Set to 8 if proxy compression is disabled.
-      film-patches-per-tile: 1
+      # Upper bound on patches per map for fullscreen film. Each map sends the
+      # patch layout that is smallest after packet compression, so a higher
+      # bound never costs more bandwidth; 1 always sends one rectangle.
+      film-patches-per-tile: 8
 
       # Ignore tiny patch components below this area (pixels)
       # Range: 1-16384

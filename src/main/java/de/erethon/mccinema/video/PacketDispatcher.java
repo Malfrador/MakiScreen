@@ -146,7 +146,7 @@ public class PacketDispatcher {
         this.multiRegionBlockSize = clamp(plugin.getConfig().getInt("performance.bandwidth.patching.multi-region-block-size", 8), 4, 32);
         this.maxPatchesPerTile = clamp(plugin.getConfig().getInt("performance.bandwidth.patching.max-patches-per-tile", 24), 1, 64);
         this.filmPatchesPerTile = clamp(plugin.getConfig().getInt(
-            "performance.bandwidth.patching.film-patches-per-tile", 1), 1, 32);
+            "performance.bandwidth.patching.film-patches-per-tile", 8), 1, 32);
         this.minPatchArea = clamp(plugin.getConfig().getInt("performance.bandwidth.patching.min-patch-area", 16), 1, MapTile.TOTAL_PIXELS);
         this.patchPacketOverheadBytes = clamp(plugin.getConfig().getInt("performance.bandwidth.patching.packet-overhead-bytes", 0), 0, 128);
         this.bandwidthTargetEnabled = plugin.getConfig().getBoolean("performance.bandwidth.target.enabled", false);
@@ -661,7 +661,7 @@ public class PacketDispatcher {
                 return withRefresh(new PreparedUpdate(update, List.of(dirtyRegion),
                     dirtyRegion.getDataSize(), dirtyRegion.getDataSize()));
             }
-            List<MapTile.DirtyRegion> regions = de.erethon.mccinema.video.film.FilmPatchPlanner.plan(
+            List<MapTile.DirtyRegion> regions = de.erethon.mccinema.video.film.FilmPatchPlanner.planCompressed(
                 mapData, update.tile().getLastSentData(), dirtyRegion,
                 bundleRegionLimit, Math.max(MAP_PACKET_OVERHEAD_BYTES, patchPacketOverheadBytes));
             int bytes = 0;

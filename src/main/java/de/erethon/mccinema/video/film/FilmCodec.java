@@ -6,7 +6,12 @@ import java.util.Arrays;
 
 /** 16x16 carrier regions with spatial planes or a shared four-color palette.
  * Each region contains sixteen 4x4 image blocks.
- * Flat/gradient blocks retain unused selector cells to avoid needless updates.
+ * Flat/gradient blocks zero their unused selector cells so packet compression removes them.
+ *
+ * <p>The encoder works on a fixed-position working layout (109-bit records in planes, see
+ * {@link #planeBit}). Clients receive the byte-aligned wire layout from {@link #toWire}:
+ * the high seven bits of every 8-bit endpoint/chroma field occupy a whole symbol, so equal
+ * values in neighbouring blocks become repeated bytes that packet compression can remove.
  */
 public final class FilmCodec {
     public static final int TILE_SIZE = 128;
@@ -17,7 +22,15 @@ public final class FilmCodec {
     public static final int PAYLOAD_END = TILE_SIZE * TILE_SIZE;
     public static final int FRAME_ID_MASK = (1 << 21) - 1;
     private static final int SKIPPED_REFERENCE_TOLERANCE = 8;
-    private static final int[] MAGIC = {77, 67, 67, 70, 73, 76, 77, 5, 26, 2, 4, 4, 8, 8, 4, 96};
+    public static final int SPATIAL_VERSION = 6;
+    public static final int FULLSCREEN_VERSION = 12;
+    private static final int[] MAGIC = {77, 67, 67, 70, 73, 76, 77, SPATIAL_VERSION, 26, 2, 4, 4, 8, 8, 4, 96};
+    /** Wire layout, in bits within one 16x16 region; symbols 0..63 hold the aligned fields. */
+    static final int WIRE_LOW_BITS = 64 * 7;
+    static final int WIRE_CONTROLS = WIRE_LOW_BITS + 64;
+    static final int WIRE_SLOPES = WIRE_CONTROLS + 48;
+    static final int WIRE_SELECTORS = WIRE_SLOPES + 192;
+    private static final int PALETTE_FLAG_BIT = 1784;
     private static final byte[] SHADOW_SELECTOR = createShadowSelectors();
     private static final float[] CHROMA_FRACTION = {0.625f, 0.875f, 0.125f, 0.375f};
     private static final int[] LOCAL_MOTION_X = {0, 1, -1, 0, 0};
@@ -63,6 +76,7 @@ public final class FilmCodec {
                                      int motionX, int motionY, int temporalTolerance, boolean paletteEnabled,
                                      int[] motionBlockCounts, int tileIndex, Rectangle refreshArea,
                                      boolean preciseSpatial) {
+        if (isEncoded(previous) || isFullscreenEncoded(previous)) previous = toWorking(previous);
         boolean reusePrevious = isEncoded(previous);
         boolean reuseFullscreen = anchorPixels != null && isFullscreenEncoded(previous);
         byte[] result = reuseFullscreen ? previous.clone() : new byte[TILE_SIZE * TILE_SIZE];
@@ -145,14 +159,11 @@ public final class FilmCodec {
                 writeBlock(result, macroX, macroY, recordBit, min, max, cbByte, crByte);
                 encodeDetail(result, macroX, macroY, recordBit, cbValues, crValues,
                     averageCb, averageCr, shadowCurve);
-                // Compact spatial modes leave selector slots unread by the shader.
-                // Retain those carrier bytes across fullscreen interframes too;
-                // a prior motion block has no spatial selectors to preserve.
+                // A prior motion or palette block has no spatial record to reuse.
                 boolean previousSpatial = reusePrevious
                     || (reuseFullscreen && !priorPalette
                         && mode(previous, macroX, macroY, recordBit) != 3);
-                selectBlockMode(result, previousSpatial ? previous : null, macroX, macroY, recordBit,
-                    min, max, shadowCurve, luma);
+                selectBlockMode(result, macroX, macroY, recordBit, min, max, shadowCurve, luma);
                 // Reuse only earlier spatial records. Fullscreen motion records
                 // refer to the retained anchor and cannot stand in for a fresh
                 // spatial block. Anchors themselves always encode afresh.
@@ -160,6 +171,10 @@ public final class FilmCodec {
                     && !sameBlock(result, previous, macroX, macroY, recordBit)
                     && visuallyEquivalent(result, previous, macroX, macroY, recordBit)) {
                     copyRecord(previous, result, macroX, macroY, recordBit);
+                }
+                if (!refreshBlock && !preciseSpatial && anchorPixels != null) {
+                    writeResidualBlock(result, rgb, anchorPixels, olderPixels, stride, height,
+                        originX, originY, bx, by, motionX, motionY, temporalTolerance);
                 }
                 if (paletteEnabled) spatialRegions[region]++;
             }
@@ -183,7 +198,7 @@ public final class FilmCodec {
         for (int i = 0; i < MAGIC.length; i++) {
             setSymbol(result, i % 8, i / 8, 255, MAGIC[i]);
         }
-        return result;
+        return toWire(result);
     }
 
     /** Version 11 adds region palettes to the rolling-reference motion codec. */
@@ -248,9 +263,12 @@ public final class FilmCodec {
         byte[] data = encodeTile(rgb, stride, originX, originY, previousTile,
             keyframe ? null : referencePixels, olderPixels, height, motionX, motionY,
             temporalTolerance, true, motionBlockCounts, tileIndex, refreshArea, preciseSpatial);
-        int[] header = {77, 67, 67, 70, 73, 76, 77, 11,
-            tileX, tileY, tilesWide, tilesHigh, 26, 3, 11, keyframe ? 100 : 99};
+        int[] header = {77, 67, 67, 70, 73, 76, 77, FULLSCREEN_VERSION,
+            tileX, tileY, tilesWide, tilesHigh, 26, 3, FULLSCREEN_VERSION, keyframe ? 100 : 99};
         for (int i = 0; i < header.length; i++) setSymbol(data, i % 8, i / 8, 255, header[i]);
+        // Residual blocks predict from the previous picture at the frame's global vector.
+        setSymbol(data, 6, 2, 255, (keyframe ? 0 : motionX) + 64);
+        setSymbol(data, 7, 2, 255, (keyframe ? 0 : motionY) + 64);
         if (tileX == 0 && tileY == 0) {
             for (int i = 0; i < 3; i++) {
                 setSymbol(data, i, 2, 255, (frameId >>> (7 * i)) & 127);
@@ -278,7 +296,7 @@ public final class FilmCodec {
                 ? motionResidual(rgb, anchorPixels, stride, height, x, y, dx, dy, movingTolerance)
                 : Integer.MIN_VALUE;
             boolean matched = residual != Integer.MIN_VALUE;
-            if (!matched && reusePrevious && mode(previous, mx, my, base) == 3) {
+            if (!matched && reusePrevious && isMotionRecord(previous, mx, my, base)) {
                 int priorX = get(previous, mx, my, base, 8) - 64;
                 int priorY = (get(previous, mx, my, base + 8, 8) & 127) - 64;
                 for (int i = 0; i < LOCAL_MOTION_X.length; i++) {
@@ -310,7 +328,7 @@ public final class FilmCodec {
                 int neighborMx = nx / 4, neighborMy = ny / 4;
                 if (FilmRegionPalette.isPalette(carrier, neighborMx, neighborMy)) continue;
                 int neighborBase = ((ny & 3) * 4 + (nx & 3)) * RECORD_BITS;
-                if (mode(carrier, neighborMx, neighborMy, neighborBase) != 3) continue;
+                if (!isMotionRecord(carrier, neighborMx, neighborMy, neighborBase)) continue;
                 int candidateX = get(carrier, neighborMx, neighborMy, neighborBase, 8) - 64;
                 int candidateY = (get(carrier, neighborMx, neighborMy, neighborBase + 8, 8) & 127) - 64;
                 if ((candidateX == 0 && candidateY == 0)
@@ -360,7 +378,7 @@ public final class FilmCodec {
             stride, x, y, dx, dy)) return false;
         // Fullscreen interframes start as a copy of the prior carrier, so the
         // unused fields remain stable without copying 109 bits for each block.
-        if (!reusePrevious || mode(previous, mx, my, base) != 3
+        if (!reusePrevious || !isMotionRecord(previous, mx, my, base)
             || ((get(previous, mx, my, base + 8, 8) & 128) != 0) != (detailed >= 0)) {
             // Spatial selectors left in motion blocks are high-entropy padding
             // inside rectangular map patches. Canonicalize them once so packet
@@ -383,11 +401,168 @@ public final class FilmCodec {
         return true;
     }
 
+    /** A plain motion record. Residual records share mode 3 but set the shadow bit. */
+    private static boolean isMotionRecord(byte[] data, int mx, int my, int base) {
+        return mode(data, mx, my, base) == 3 && !isResidualRecord(data, mx, my, base);
+    }
+
+    private static boolean isResidualRecord(byte[] data, int mx, int my, int base) {
+        return get(data, mx, my, base + 108, 1) != 0;
+    }
+
+    /*
+     * Residual blocks code the difference between the source and the previous picture at
+     * the frame's global vector with the spatial record fields: residual luma + 128 as
+     * min/max (equal = flat, otherwise sixteen linear selectors), residual Cb/Cr + 128 with
+     * optional slopes. The map shader writes the per-pixel RGB residual, limited to +-63,
+     * as (192 + dR, 192 + dG, 128 + dB); the post effect adds it to its retained picture.
+     * Keep residualRgb identical to mccResidualPixel in mcc_film.glsl.
+     */
+    private static final int RESIDUAL_LIMIT = 63;
+
+    /** Packed (dR + 64) << 14 | (dG + 64) << 7 | (dB + 64) for one pixel of a residual block. */
+    static int residualRgb(int low, int high, int selector, int cbByte, int crByte, int slopes,
+                           int localX, int localY) {
+        float luma = low == high ? low : low + (high - low) * (selector / 15.0f);
+        luma -= 128.0f;
+        float lx = localX - 1.5f, ly = localY - 1.5f;
+        float cb = cbByte - 128.0f + signedGradient(slopes & 7) * lx + signedGradient((slopes >> 3) & 7) * ly;
+        float cr = crByte - 128.0f + signedGradient((slopes >> 6) & 7) * lx + signedGradient((slopes >> 9) & 7) * ly;
+        int red = residualChannel(luma + 1.402f * cr);
+        int green = residualChannel(luma - 0.344136f * cb - 0.714136f * cr);
+        int blue = residualChannel(luma + 1.772f * cb);
+        return (red + 64) << 14 | (green + 64) << 7 | (blue + 64);
+    }
+
+    private static int residualChannel(float value) {
+        return (int) Math.floor(Math.max(-64.0f, Math.min(63.0f, value)) + 0.5f);
+    }
+
+    static int applyResidualRgb(int prediction, int residual) {
+        int red = clamp(((prediction >>> 16) & 255) + (residual >>> 14 & 127) - 64);
+        int green = clamp(((prediction >>> 8) & 255) + (residual >>> 7 & 127) - 64);
+        int blue = clamp((prediction & 255) + (residual & 127) - 64);
+        return red << 16 | green << 8 | blue;
+    }
+
+    /**
+     * Replace the spatial record just written for this block with a residual record when the
+     * residual reconstructs the source at least as accurately, in total and per pixel, or when
+     * it is flat (no selectors, so far cheaper) and meets the per-pixel limit motion blocks use.
+     */
+    private static void writeResidualBlock(byte[] data, int[] rgb, int[] reference, int[] older,
+                                           int stride, int height, int originX, int originY,
+                                           int bx, int by, int globalX, int globalY, int tolerance) {
+        int x = originX + bx * 4, y = originY + by * 4;
+        if (!motionInBounds(stride, height, x, y, globalX, globalY)) return;
+        // A client that missed the previous update predicts from the frame before it.
+        if (older != null && !safeAfterSkippedFrame(reference, older, stride, x, y, globalX, globalY)) return;
+        int mx = bx / 4, my = by / 4, base = ((by & 3) * 4 + (bx & 3)) * RECORD_BITS;
+        if (mode(data, mx, my, base) == 3) return;
+        int spatialMin = get(data, mx, my, base, 8), spatialMax = get(data, mx, my, base + 8, 8);
+        double spatialCb = get(data, mx, my, base + 16, 8) - 128.0, spatialCr = get(data, mx, my, base + 24, 8) - 128.0;
+        int spatialDetail = get(data, mx, my, base + 96, 13);
+        int[] source = new int[16], prediction = new int[16], residualLuma = new int[16];
+        double[] residualCb = new double[16], residualCr = new double[16];
+        double cbSum = 0, crSum = 0;
+        long spatialError = 0;
+        int spatialPeak = 0;
+        int low = 255, high = 0;
+        for (int pixel = 0; pixel < 16; pixel++) {
+            int px = pixel & 3, py = pixel >> 2;
+            int s = rgb[(y + py) * stride + x + px], p = reference[(y + py + globalY) * stride + x + px + globalX];
+            source[pixel] = s;
+            prediction[pixel] = p;
+            int dr = ((s >>> 16) & 255) - ((p >>> 16) & 255);
+            int dg = ((s >>> 8) & 255) - ((p >>> 8) & 255);
+            int db = (s & 255) - (p & 255);
+            double dy = 0.299 * dr + 0.587 * dg + 0.114 * db;
+            int lumaByte = (int) Math.round(dy) + 128;
+            if (lumaByte < 0 || lumaByte > 255) return;
+            residualLuma[pixel] = lumaByte;
+            low = Math.min(low, lumaByte);
+            high = Math.max(high, lumaByte);
+            residualCb[pixel] = (db - dy) / 1.772;
+            residualCr[pixel] = (dr - dy) / 1.402;
+            cbSum += residualCb[pixel];
+            crSum += residualCr[pixel];
+            double luma = decodeLuma(data, mx, my, base, pixel, spatialMin, spatialMax, spatialDetail);
+            double cb = decodeChroma(spatialCb, spatialDetail, px, py, 0);
+            double cr = decodeChroma(spatialCr, spatialDetail, px, py, 6);
+            int decoded = FilmPixelMath.quantizeSpatialRed(clamp((int) Math.round(luma + 1.402 * cr)) << 16
+                | clamp((int) Math.round(luma - 0.344136 * cb - 0.714136 * cr)) << 8
+                | clamp((int) Math.round(luma + 1.772 * cb)));
+            spatialError += squaredError(s, decoded);
+            spatialPeak = Math.max(spatialPeak, peakError(s, decoded));
+        }
+        double averageCb = cbSum / 16, averageCr = crSum / 16;
+        int cbByte = (int) Math.round(128 + averageCb), crByte = (int) Math.round(128 + averageCr);
+        if (cbByte < 64 || cbByte > 192 || crByte < 64 || crByte > 192) return;
+        int range = high - low;
+        if (range <= 2) low = high = (low + high + 1) / 2;
+        int[] selectors = new int[16];
+        if (low != high) {
+            for (int pixel = 0; pixel < 16; pixel++) {
+                selectors[pixel] = ((residualLuma[pixel] - low) * 15 + range / 2) / range;
+            }
+        }
+        int cbX = quantizeSlope(slope(residualCb, true)), cbY = quantizeSlope(slope(residualCb, false));
+        int crX = quantizeSlope(slope(residualCr, true)), crY = quantizeSlope(slope(residualCr, false));
+        boolean useful = error(residualCb, averageCb, cbX, cbY) + error(residualCr, averageCr, crX, crY) + 4
+            < (error(residualCb, averageCb, 0, 0) + error(residualCr, averageCr, 0, 0)) * 0.9;
+        int slopes = useful ? (cbX & 7) | ((cbY & 7) << 3) | ((crX & 7) << 6) | ((crY & 7) << 9) : 0;
+        long residualError = 0;
+        int residualPeak = 0;
+        for (int pixel = 0; pixel < 16; pixel++) {
+            int decoded = applyResidualRgb(prediction[pixel], residualRgb(low, high, selectors[pixel],
+                cbByte, crByte, slopes, pixel & 3, pixel >> 2));
+            residualError += squaredError(source[pixel], decoded);
+            residualPeak = Math.max(residualPeak, peakError(source[pixel], decoded));
+        }
+        boolean moreAccurate = residualError <= spatialError && residualPeak <= spatialPeak;
+        int limit = allowedError(source, globalX == 0 && globalY == 0 ? tolerance : Math.max(2, tolerance / 2));
+        if (!moreAccurate && !(low == high && residualPeak <= limit)) return;
+        writeBlock(data, mx, my, base, low, high, cbByte, crByte);
+        put(data, mx, my, base + 96, 13, slopes | 4096);
+        for (int pixel = 0; pixel < 16; pixel++) put(data, mx, my, base + 32 + pixel * 4, 4, selectors[pixel]);
+        putRaw(data, mx, my, 1736 + (base / RECORD_BITS) * 3 + 1, 2, 3);
+    }
+
+    /** The per-pixel limit motionResidual applies to a block with these source pixels. */
+    private static int allowedError(int[] source, int tolerance) {
+        int minRed = 255, maxRed = 0, minGreen = 255, maxGreen = 0, minBlue = 255, maxBlue = 0;
+        for (int color : source) {
+            int red = (color >>> 16) & 255, green = (color >>> 8) & 255, blue = color & 255;
+            minRed = Math.min(minRed, red);
+            maxRed = Math.max(maxRed, red);
+            minGreen = Math.min(minGreen, green);
+            maxGreen = Math.max(maxGreen, green);
+            minBlue = Math.min(minBlue, blue);
+            maxBlue = Math.max(maxBlue, blue);
+        }
+        int range = Math.max(maxRed - minRed, Math.max(maxGreen - minGreen, maxBlue - minBlue));
+        return range <= 20 ? Math.min(tolerance, 4) : range <= 40 ? Math.min(tolerance, 8) : tolerance;
+    }
+
+    private static int peakError(int a, int b) {
+        return Math.max(Math.abs(((a >>> 16) & 255) - ((b >>> 16) & 255)),
+            Math.max(Math.abs(((a >>> 8) & 255) - ((b >>> 8) & 255)), Math.abs((a & 255) - (b & 255))));
+    }
+
+    private static long squaredError(int a, int b) {
+        int dr = ((a >>> 16) & 255) - ((b >>> 16) & 255);
+        int dg = ((a >>> 8) & 255) - ((b >>> 8) & 255);
+        int db = (a & 255) - (b & 255);
+        return (long) dr * dr + (long) dg * dg + (long) db * db;
+    }
+
     /** Reconstruct exactly the quantized picture retained by the fullscreen shader. */
     public static void reconstructFullscreenTile(byte[] data, int[] anchorPixels, int[] reconstructed,
                                                   int stride, int height, int originX, int originY) {
+        data = toWorking(data);
         DecodeScratch scratch = DECODE_SCRATCH.get();
         boolean metadataBlock = originX == 0 && originY == 0;
+        int globalX = getSymbol(data, 6, 2, 255) - 64, globalY = getSymbol(data, 7, 2, 255) - 64;
         for (int by = 0; by < 32; by++) {
             for (int bx = 0; bx < 32; bx++) {
                 int index = by * 32 + bx;
@@ -410,6 +585,15 @@ public final class FilmCodec {
                 }
                 int mode = mode(data, mx, my, base);
                 scratch.mode[index] = mode;
+                if (mode == 3 && isResidualRecord(data, mx, my, base)) {
+                    scratch.mode[index] = 5;
+                    scratch.low[index] = get(data, mx, my, base, 8);
+                    scratch.high[index] = get(data, mx, my, base + 8, 8);
+                    scratch.cb[index] = get(data, mx, my, base + 16, 8);
+                    scratch.cr[index] = get(data, mx, my, base + 24, 8);
+                    scratch.detail[index] = get(data, mx, my, base + 96, 12);
+                    continue;
+                }
                 if (mode == 3) {
                     scratch.motionX[index] = get(data, mx, my, base, 8) - 64;
                     int vertical = get(data, mx, my, base + 8, 8);
@@ -468,6 +652,15 @@ public final class FilmCodec {
                                     * scratch.motionDetailScale[index];
                             }
                             reconstructed[y * stride + x] = FilmPixelMath.applyResidual(color, residual);
+                        } else if (scratch.mode[index] == 5) {
+                            if (anchorPixels == null) throw new IllegalStateException("Residual block without anchor");
+                            int sourceX = clamp(x + globalX, 0, stride - 1);
+                            int sourceY = clamp(y + globalY, 0, height - 1);
+                            int selector = get(data, bx / 4, by / 4,
+                                ((by & 3) * 4 + (bx & 3)) * RECORD_BITS + 32 + (iy * 4 + ix) * 4, 4);
+                            reconstructed[y * stride + x] = applyResidualRgb(anchorPixels[sourceY * stride + sourceX],
+                                residualRgb(scratch.low[index], scratch.high[index], selector,
+                                    scratch.cb[index], scratch.cr[index], scratch.detail[index], ix, iy));
                         } else {
                             reconstructed[y * stride + x] = FilmPixelMath.quantizeSpatialRed(
                                 decodeFreshPixel(data, scratch, index, bx, by, px, py));
@@ -512,7 +705,7 @@ public final class FilmCodec {
                     int neighborX = clamp(firstX + dx, 0, 31);
                     int neighborY = clamp(firstY + dy, 0, 31);
                     int neighbor = neighborY * 32 + neighborX;
-                    if (s.mode[neighbor] == 3) continue;
+                    if (s.mode[neighbor] == 3 || s.mode[neighbor] == 5) continue;
                     float spatial = (dx == 0 ? 1.0f - fx : fx) * (dy == 0 ? 1.0f - fy : fy);
                     float mean = (s.low[neighbor] + s.high[neighbor]) * 0.5f;
                     float difference = Math.abs(mean - guide) / blendRange;
@@ -615,12 +808,115 @@ public final class FilmCodec {
         return x + dx >= 0 && x + dx + 4 <= stride && y + dy >= 0 && y + dy + 4 <= height;
     }
 
+    /*
+     * Wire layout of one non-palette 16x16 region (bits, seven per symbol, symbol 255 = header).
+     * Field f = 0 min/dx, 1 max/dy, 2 Cb/residual, 3 Cr; record r = block within the region.
+     *   symbol f*16 + r              field value >> 1
+     *   WIRE_LOW_BITS + f*16 + r     field value & 1
+     *   WIRE_CONTROLS + r*3          shadow flag, then 2-bit mode
+     *   WIRE_SLOPES + r*12           chroma slopes
+     *   WIRE_SELECTORS + r*64        selectors, gradient corners or motion corrections
+     * Palette regions keep the working layout, including the flag at bit 1784.
+     * Keep in sync with mccBits in mcc_film.glsl.
+     */
+    static byte[] toWire(byte[] working) {
+        byte[] wire = new byte[TILE_SIZE * TILE_SIZE];
+        Arrays.fill(wire, (byte) 4);
+        for (int my = 0; my < 8; my++) {
+            for (int mx = 0; mx < 8; mx++) {
+                int header = symbolIndex(mx, my, 255);
+                wire[header] = working[header];
+                if (getRaw(working, mx, my, PALETTE_FLAG_BIT, 1) != 0) {
+                    for (int symbol = 0; symbol < MACRO_DATA_SYMBOLS; symbol++) {
+                        int index = symbolIndex(mx, my, symbol);
+                        wire[index] = working[index];
+                    }
+                    continue;
+                }
+                for (int record = 0; record < 16; record++) {
+                    int base = record * RECORD_BITS;
+                    for (int field = 0; field < 4; field++) {
+                        int value = get(working, mx, my, base + field * 8, 8);
+                        setSymbol(wire, mx, my, field * 16 + record, value >> 1);
+                        putRaw(wire, mx, my, WIRE_LOW_BITS + field * 16 + record, 1, value & 1);
+                    }
+                    putRaw(wire, mx, my, WIRE_CONTROLS + record * 3, 3,
+                        getRaw(working, mx, my, 1736 + record * 3, 3));
+                    putRaw(wire, mx, my, WIRE_SLOPES + record * 12, 12, get(working, mx, my, base + 96, 12));
+                    for (int bit = 0; bit < 64; bit += 8) {
+                        putRaw(wire, mx, my, WIRE_SELECTORS + record * 64 + bit, 8,
+                            get(working, mx, my, base + 32 + bit, 8));
+                    }
+                }
+            }
+        }
+        return wire;
+    }
+
+    /** Parse a wire tile into the working layout used by the encoder and decoder. */
+    static byte[] toWorking(byte[] wire) {
+        byte[] working = new byte[TILE_SIZE * TILE_SIZE];
+        Arrays.fill(working, (byte) 4);
+        for (int my = 0; my < 8; my++) {
+            for (int mx = 0; mx < 8; mx++) {
+                int header = symbolIndex(mx, my, 255);
+                working[header] = wire[header];
+                if (getRaw(wire, mx, my, PALETTE_FLAG_BIT, 1) != 0) {
+                    for (int symbol = 0; symbol < MACRO_DATA_SYMBOLS; symbol++) {
+                        int index = symbolIndex(mx, my, symbol);
+                        working[index] = wire[index];
+                    }
+                    continue;
+                }
+                for (int record = 0; record < 16; record++) {
+                    int base = record * RECORD_BITS;
+                    for (int field = 0; field < 4; field++) {
+                        int value = getSymbol(wire, mx, my, field * 16 + record) << 1
+                            | getRaw(wire, mx, my, WIRE_LOW_BITS + field * 16 + record, 1);
+                        put(working, mx, my, base + field * 8, 8, value);
+                    }
+                    putRaw(working, mx, my, 1736 + record * 3, 3,
+                        getRaw(wire, mx, my, WIRE_CONTROLS + record * 3, 3));
+                    put(working, mx, my, base + 96, 12, getRaw(wire, mx, my, WIRE_SLOPES + record * 12, 12));
+                    for (int bit = 0; bit < 64; bit += 8) {
+                        put(working, mx, my, base + 32 + bit, 8,
+                            getRaw(wire, mx, my, WIRE_SELECTORS + record * 64 + bit, 8));
+                    }
+                }
+            }
+        }
+        return working;
+    }
+
+    /** Block mode (0 detailed, 1 flat, 2 gradient, 3 motion, 4 palette) of a wire tile. */
+    static int wireMode(byte[] wire, int blockX, int blockY) {
+        int mx = blockX / 4, my = blockY / 4;
+        if (getRaw(wire, mx, my, PALETTE_FLAG_BIT, 1) != 0) return 4;
+        return getRaw(wire, mx, my, WIRE_CONTROLS + ((blockY & 3) * 4 + (blockX & 3)) * 3 + 1, 2);
+    }
+
+    /** Whether a wire block is a residual block (mode 3 with the shadow bit). */
+    static boolean wireResidual(byte[] wire, int blockX, int blockY) {
+        int mx = blockX / 4, my = blockY / 4;
+        int record = (blockY & 3) * 4 + (blockX & 3);
+        return wireMode(wire, blockX, blockY) == 3
+            && getRaw(wire, mx, my, WIRE_CONTROLS + record * 3, 1) != 0;
+    }
+
+    /** Whether a wire motion block carries per-pixel corrections (bit 7 of dy). */
+    static boolean wireMotionDetail(byte[] wire, int blockX, int blockY) {
+        int mx = blockX / 4, my = blockY / 4;
+        int record = (blockY & 3) * 4 + (blockX & 3);
+        return wireMode(wire, blockX, blockY) == 3 && !wireResidual(wire, blockX, blockY)
+            && (getSymbol(wire, mx, my, 16 + record) & 64) != 0;
+    }
+
     public static boolean isFullscreenEncoded(byte[] bytes) {
         if (bytes == null || bytes.length != TILE_SIZE * TILE_SIZE) return false;
         for (int i = 0; i < 7; i++) {
             if (getSymbol(bytes, i % 8, i / 8, 255) != MAGIC[i]) return false;
         }
-        return getSymbol(bytes, 7, 0, 255) == 11;
+        return getSymbol(bytes, 7, 0, 255) == FULLSCREEN_VERSION;
     }
 
     public static boolean isFullscreenAnchor(byte[] bytes) {
@@ -629,7 +925,7 @@ public final class FilmCodec {
 
     // Keep all endpoint/chroma precision. Compact modes only approximate luma,
     // by at most one level relative to the existing detailed reconstruction.
-    private static void selectBlockMode(byte[] data, byte[] previous, int mx, int my, int base,
+    private static void selectBlockMode(byte[] data, int mx, int my, int base,
                                          int min, int max, boolean shadow, int[] selectors) {
         int mode = 0;
         if (max - min <= 2) {
@@ -662,11 +958,10 @@ public final class FilmCodec {
         } else if (mode == 0) {
             for (int i = 0; i < 16; i++) put(data, mx, my, base + 32 + i * 4, 4, selectors[i]);
         }
-        if (mode != 0 && previous != null) {
-            for (int i = mode == 1 ? 0 : 4; i < 16; i++) {
-                int bit = base + 32 + i * 4;
-                put(data, mx, my, bit, 4, get(previous, mx, my, bit, 4));
-            }
+        // The shader never reads these slots. Stale values from earlier frames are
+        // incompressible noise for packet compression; zeros cost almost nothing.
+        if (mode != 0) {
+            for (int i = mode == 1 ? 0 : 4; i < 16; i++) put(data, mx, my, base + 32 + i * 4, 4, 0);
         }
     }
 

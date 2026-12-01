@@ -61,6 +61,9 @@ dependencies {
     }
 }
 
+// The film benchmark decodes video directly, so tests need JavaCV and its natives on the classpath.
+configurations.testImplementation { extendsFrom(bundledMedia) }
+
 paperweight {
     javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)

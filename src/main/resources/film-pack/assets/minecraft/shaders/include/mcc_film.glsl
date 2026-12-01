@@ -14,7 +14,7 @@ int mccSymbol(ivec2 position);
 
 bool mccFullscreenTexture() {
     return textureSize(Sampler0, 0) == ivec2(128, 128)
-        && (mccSymbol(ivec2(127, 15)) == 7 || mccSymbol(ivec2(127, 15)) == 11);
+        && (mccSymbol(ivec2(127, 15)) == 7 || mccSymbol(ivec2(127, 15)) == 12);
 }
 
 bool mccFilmTexture() {
@@ -24,7 +24,7 @@ bool mccFilmTexture() {
         if (mccPackedRgb(mccRgb(position)) != MCC_HEADER_RGB[i]) return false;
     }
     int version = mccSymbol(ivec2(127, 15));
-    if (version == 5) {
+    if (version == 6) {
         for (int i = 8; i < 16; i++) {
             ivec2 position = ivec2(i % 8, i / 8) * 16 + ivec2(15);
             if (mccPackedRgb(mccRgb(position)) != MCC_HEADER_RGB[i]) return false;
@@ -36,7 +36,7 @@ bool mccFilmTexture() {
     return mccSymbol(ivec2(79, 31)) == 26
         && mccSymbol(ivec2(95, 31)) == 3
         && ((version == 7 && mccSymbol(ivec2(111, 31)) == 7 && frameKind == 98)
-            || (version == 11 && mccSymbol(ivec2(111, 31)) == 11
+            || (version == 12 && mccSymbol(ivec2(111, 31)) == 12
                 && (frameKind == 99 || frameKind == 100)));
 }
 
@@ -82,18 +82,30 @@ vec3 mccPaletteColor(ivec2 block) {
         float(mccRawBits(macro, base + 16, 8))) / 255.0;
 }
 
+// Wire layout, see FilmCodec.toWire. Symbols 0..63 hold the high seven bits of the four
+// 8-bit fields of every record (min, max, Cb, Cr), so equal neighbours repeat whole bytes.
+// Their low bits, the controls, slopes and selectors follow as a bit stream.
+const int MCC_LOW_BITS = 448;
+const int MCC_CONTROLS = 512;
+const int MCC_SLOPES = 560;
+const int MCC_SELECTORS = 752;
+
 int mccBits(ivec2 macro, int bit, int count) {
     int record = bit / 109;
     int field = bit % 109;
-    if (field < 16) return mccRawBits(macro, record * 16 + field, count);
-    if (field < 32) return mccRawBits(macro, 259 + record * 28 + field - 16, count);
-    if (field < 96) return mccRawBits(macro, 707 + record * 64 + field - 32, count);
-    // The only cross-plane shader read is the twelve gradient bits plus shadow flag.
-    if (field == 96 && count == 13) {
-        return mccRawBits(macro, 259 + record * 28 + 16, 12)
-            | (mccRawBits(macro, 1736 + record * 3, 1) << 12);
+    // Fields below 32 are only read as whole 8-bit values.
+    if (field < 32) {
+        int index = field / 8;
+        return (mccMacroSymbol(macro, index * 16 + record) << 1)
+            | mccRawBits(macro, MCC_LOW_BITS + index * 16 + record, 1);
     }
-    return mccRawBits(macro, 1736 + record * 3, count);
+    if (field < 96) return mccRawBits(macro, MCC_SELECTORS + record * 64 + field - 32, count);
+    // Twelve gradient bits plus the shadow flag.
+    if (field == 96 && count == 13) {
+        return mccRawBits(macro, MCC_SLOPES + record * 12, 12)
+            | (mccRawBits(macro, MCC_CONTROLS + record * 3, 1) << 12);
+    }
+    return mccRawBits(macro, MCC_CONTROLS + record * 3, count);
 }
 
 float mccSelectorLuma(int selector, float low, float high, int detail) {
@@ -112,7 +124,7 @@ float mccLuma(ivec2 pixel, int detail) {
     int base = mccRecordBit(block);
     float low = float(mccBits(macro, base, 8));
     float high = float(mccBits(macro, base + 8, 8));
-    int mode = mccRawBits(macro, 1736 + (base / 109) * 3 + 1, 2);
+    int mode = mccRawBits(macro, MCC_CONTROLS + (base / 109) * 3 + 1, 2);
     if (mode == 1) return 0.5 * (low + high);
     if (mode == 2) {
         vec4 corners = vec4(
@@ -186,7 +198,7 @@ vec2 mccSmoothChroma(ivec2 pixel, int ownDetail) {
         for (int dx = 0; dx < 2; dx++) {
             ivec2 block = clamp(first + ivec2(dx, dy), ivec2(0), ivec2(31));
             int neighborBase = mccRecordBit(block);
-            if (mccRawBits(block / 4, 1736 + (neighborBase / 109) * 3 + 1, 2) == 3) continue;
+            if (mccRawBits(block / 4, MCC_CONTROLS + (neighborBase / 109) * 3 + 1, 2) == 3) continue;
             float spatial = (dx == 0 ? 1.0 - fraction.x : fraction.x)
                 * (dy == 0 ? 1.0 - fraction.y : fraction.y);
             int detail = all(equal(block, ownBlock)) ? ownDetail : mccGradientRecord(block.y * 32 + block.x);
@@ -199,13 +211,40 @@ vec2 mccSmoothChroma(ivec2 pixel, int ownDetail) {
     return total < 0.0001 ? mccBlockChroma(ownBlock, pixel, ownDetail) : sum / total;
 }
 
+// Residual block (mode 3 with the shadow bit): the record holds residual luma + 128 as
+// min/max (equal = flat, otherwise linear selectors) and residual Cb/Cr + 128 with slopes.
+// Output (192 + dR, 192 + dG, 128 + dB) for the post effect, which adds the residual to its
+// retained picture at the frame's global vector. Keep identical to FilmCodec.residualRgb.
+vec3 mccResidualPixel(ivec2 macro, int base, ivec2 pixel) {
+    float low = float(mccBits(macro, base, 8));
+    float high = float(mccBits(macro, base + 8, 8));
+    int within = (pixel.y % 4) * 4 + pixel.x % 4;
+    float luma = low == high ? low
+        : low + (high - low) * (float(mccBits(macro, base + 32 + within * 4, 4)) / 15.0);
+    luma -= 128.0;
+    int slopes = mccBits(macro, base + 96, 13) & 4095;
+    vec2 local = vec2(pixel % 4) - 1.5;
+    float cb = float(mccBits(macro, base + 16, 8)) - 128.0
+        + float(mccSignedGradient(slopes & 7)) * local.x
+        + float(mccSignedGradient((slopes >> 3) & 7)) * local.y;
+    float cr = float(mccBits(macro, base + 24, 8)) - 128.0
+        + float(mccSignedGradient((slopes >> 6) & 7)) * local.x
+        + float(mccSignedGradient((slopes >> 9) & 7)) * local.y;
+    vec3 residual = vec3(luma + 1.402 * cr, luma - 0.344136 * cb - 0.714136 * cr, luma + 1.772 * cb);
+    residual = floor(clamp(residual, -64.0, 63.0) + 0.5);
+    return vec3(192.0 + residual.r, 192.0 + residual.g, 128.0 + residual.b) / 255.0;
+}
+
 vec3 mccFilmPixel(ivec2 pixel) {
     ivec2 block = pixel / 4;
     ivec2 macro = block / 4;
     if (mccPaletteMacro(macro)) return mccPaletteColor(block);
     int base = mccRecordBit(block);
-    int mode = mccRawBits(macro, 1736 + (base / 109) * 3 + 1, 2);
+    int mode = mccRawBits(macro, MCC_CONTROLS + (base / 109) * 3 + 1, 2);
     if (mode == 3) {
+        if (mccRawBits(macro, MCC_CONTROLS + (base / 109) * 3, 1) != 0) {
+            return mccResidualPixel(macro, base, pixel);
+        }
         int dx = mccBits(macro, base, 8);
         int dy = mccBits(macro, base + 8, 8);
         int residual = mccBits(macro, base + 16, 8);
@@ -230,7 +269,13 @@ vec3 mccFilmPixel(ivec2 pixel) {
 bool mccMotionBlock(ivec2 pixel) {
     ivec2 block = pixel / 4;
     int base = mccRecordBit(block);
-    return mccRawBits(block / 4, 1736 + (base / 109) * 3 + 1, 2) == 3;
+    return mccRawBits(block / 4, MCC_CONTROLS + (base / 109) * 3 + 1, 2) == 3;
+}
+
+// The frame's global motion vector (+64 each), carried in two spare header symbols.
+vec3 mccGlobalVector() {
+    return vec3(1.0, float(mccSymbol(ivec2(6 * 16 + 15, 47))) / 255.0,
+        float(mccSymbol(ivec2(7 * 16 + 15, 47))) / 255.0);
 }
 
 vec3 mccFrameSequence(int firstSymbol) {
